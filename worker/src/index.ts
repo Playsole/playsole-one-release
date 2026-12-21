@@ -13,6 +13,7 @@ import {
   getSupabase,
   getRedis,
   isRedisConfigured,
+  setWaitUntil,
 } from '@playsole-one/shared';
 
 // Register all internal services for in-process edge dispatching
@@ -35,6 +36,7 @@ export default {
       // 1. Mark in-process and worker execution environment
       process.env.SERVICES_IN_PROCESS = 'true';
       process.env.CLOUDFLARE_WORKER = 'true';
+      setWaitUntil(ctx ? (p) => ctx.waitUntil(p) : null);
 
       // 2. Synchronize Cloudflare Worker environment variables and secrets to process.env
       if (env && typeof env === 'object') {

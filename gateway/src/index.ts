@@ -12,6 +12,7 @@ import { ssoRouter } from './routes/sso';
 import { generateCsrfToken } from './middleware/csrf';
 
 import { injectTheme } from './theme';
+import { BASE_URL } from './seo';
 
 const logger = createLogger('gateway');
 
@@ -120,6 +121,23 @@ if (typeof __dirname !== 'undefined') {
     res.sendFile(path.join(__dirname, '..', 'static', 'magic-links.png'));
   });
 }
+
+// SEO & GEO HTTP headers: advertise llms.txt on public pages and prevent
+// indexing of authenticated, transactional, and API endpoints.
+const PUBLIC_INDEXABLE_PATHS = new Set(['/', '/developers', '/status', '/privacy', '/terms']);
+const NOINDEX_PREFIXES = ['/login', '/register', '/dashboard', '/admin', '/mfa', '/profile', '/grants', '/consent', '/security', '/recovery', '/sso', '/account-chooser', '/verify-', '/api/', '/authorize', '/logout'];
+
+app.use((req, res, next) => {
+  if (PUBLIC_INDEXABLE_PATHS.has(req.path)) {
+    res.setHeader('X-Robots-Tag', 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1');
+    res.setHeader('Link', `<${BASE_URL}/llms.txt>; rel="alternate"; type="text/plain"`);
+    res.setHeader('Content-Language', 'en-US');
+    res.setHeader('Vary', 'Accept-Language');
+  } else if (NOINDEX_PREFIXES.some((p) => req.path === p || req.path.startsWith(p))) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
+  next();
+});
 
 app.use(globalRateLimit);
 app.use(cookieParser());

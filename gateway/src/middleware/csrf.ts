@@ -5,7 +5,7 @@
  * verifies that the same token is present in the request body (as _csrf).
  * This prevents cross-site form submission attacks on destructive POST endpoints.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { createLogger } from '@playsole-one/shared';
 
@@ -37,7 +37,14 @@ export function verifyCsrf(req: Request, res: Response, next: NextFunction): voi
   const cookieToken = req.cookies?.[CSRF_COOKIE];
   const bodyToken = (req.body?._csrf || req.headers['x-csrf-token'] || req.headers['x-xsrf-token']) as string | undefined;
 
-  if (!cookieToken || !bodyToken || cookieToken !== bodyToken) {
+  const valid =
+    typeof cookieToken === 'string' &&
+    typeof bodyToken === 'string' &&
+    cookieToken.length > 0 &&
+    cookieToken.length === bodyToken.length &&
+    timingSafeEqual(Buffer.from(cookieToken), Buffer.from(bodyToken));
+
+  if (!valid) {
     logger.warn({ ip: req.ip, path: req.path }, 'CSRF token mismatch -- request rejected');
     res.status(403).send('Invalid or missing CSRF token. Please reload the page and try again.');
     return;

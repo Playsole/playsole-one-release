@@ -1,6 +1,7 @@
 import express, { Router, Request, Response } from 'express';
 import http from 'node:http';
 import { config } from '../config';
+import { LLMS_TXT, LLMS_FULL_TXT, SECURITY_TXT, BASE_URL, LAST_MODIFIED_DATE } from '../seo';
 import { authRateLimit, tokenRateLimit, apiRateLimit } from '../middleware/rateLimit';
 import { internalSecretHeaders, getSupabase, getRedis, isRedisConfigured, dispatchToExpress, getInternalService, getHistoricalHealthMetrics, recordServiceHealthChecks } from '@playsole-one/shared';
 import { landingPage, developersPage, privacyPage, termsPage, statusPage } from '../views';
@@ -50,12 +51,15 @@ router.use((req, res, next) => {
 });
 
 const ROBOTS_TXT = `# https://www.robotstxt.org/robotstxt.html
+# Welcome search engines and AI answer engines (GEO) on public documentation and pages
 User-agent: *
 Allow: /
 Allow: /developers
 Allow: /status
 Allow: /privacy
 Allow: /terms
+Allow: /llms.txt
+Allow: /llms-full.txt
 Allow: /.well-known/
 Allow: /logo.png
 Allow: /logo.svg
@@ -81,8 +85,61 @@ Disallow: /security/
 Disallow: /grants
 Disallow: /grants/
 Disallow: /consent
+Disallow: /sso/
+Disallow: /account-chooser
 
-Sitemap: https://one.playsole.xyz/sitemap.xml
+# Explicitly welcome AI search & generative answer crawlers for GEO citation
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: Google-Extended
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+Sitemap: ${BASE_URL}/sitemap.xml
 `;
 
 const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -90,58 +147,70 @@ const SITEMAP_XML = `<?xml version="1.0" encoding="UTF-8"?>
         xmlns:xhtml="http://www.w3.org/1999/xhtml"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
-    <loc>https://one.playsole.xyz/</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://one.playsole.xyz/"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://one.playsole.xyz/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${BASE_URL}/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${BASE_URL}/"/>
     <image:image>
-      <image:loc>https://one.playsole.xyz/logo.png</image:loc>
+      <image:loc>${BASE_URL}/logo.png</image:loc>
       <image:title>Playsole One Unified Identity &amp; Auth Platform</image:title>
     </image:image>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/developers</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/developers</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://one.playsole.xyz/developers"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://one.playsole.xyz/developers"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${BASE_URL}/developers"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${BASE_URL}/developers"/>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/status</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/status</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>always</changefreq>
     <priority>0.8</priority>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://one.playsole.xyz/status"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://one.playsole.xyz/status"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${BASE_URL}/status"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${BASE_URL}/status"/>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/privacy</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/llms.txt</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>${BASE_URL}/llms-full.txt</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>${BASE_URL}/privacy</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://one.playsole.xyz/privacy"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://one.playsole.xyz/privacy"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${BASE_URL}/privacy"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${BASE_URL}/privacy"/>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/terms</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/terms</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.5</priority>
-    <xhtml:link rel="alternate" hreflang="x-default" href="https://one.playsole.xyz/terms"/>
-    <xhtml:link rel="alternate" hreflang="en" href="https://one.playsole.xyz/terms"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="${BASE_URL}/terms"/>
+    <xhtml:link rel="alternate" hreflang="en" href="${BASE_URL}/terms"/>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/.well-known/openid-configuration</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/.well-known/openid-configuration</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://one.playsole.xyz/.well-known/jwks.json</loc>
-    <lastmod>2026-10-20</lastmod>
+    <loc>${BASE_URL}/.well-known/jwks.json</loc>
+    <lastmod>${LAST_MODIFIED_DATE}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
@@ -187,6 +256,24 @@ router.get('/sitemap.xml', (_req, res) => {
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
   res.send(SITEMAP_XML);
+});
+
+router.get('/llms.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  res.send(LLMS_TXT);
+});
+
+router.get('/llms-full.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+  res.send(LLMS_FULL_TXT);
+});
+
+router.get('/.well-known/security.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+  res.send(SECURITY_TXT);
 });
 
 router.get(['/site.webmanifest', '/manifest.json'], (_req, res) => {

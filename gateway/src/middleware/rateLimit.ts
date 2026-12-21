@@ -17,10 +17,19 @@ function keyGenerator(prefix: KeyPrefix) {
 class WorkerSafeRateLimitStore implements Store {
   localKeys = false;
   private windowMs: number;
+  private preferEdgeMemory: boolean;
   private memoryHits = new Map<string, { totalHits: number; resetTime: number }>();
 
-  constructor(windowMs: number) {
+  constructor(windowMs: number, preferEdgeMemory = false) {
     this.windowMs = windowMs;
+    this.preferEdgeMemory = preferEdgeMemory;
+  }
+
+  private useRedis(): boolean {
+    if (this.preferEdgeMemory && process.env.CLOUDFLARE_WORKER === 'true') {
+      return false;
+    }
+    return isRedisConfigured();
   }
 
   init(_options: any): void {
@@ -29,7 +38,7 @@ class WorkerSafeRateLimitStore implements Store {
   }
 
   async increment(key: string): Promise<IncrementResponse> {
-    if (isRedisConfigured()) {
+    if (this.useRedis()) {
       try {
         const windowSecs = Math.max(1, Math.ceil(this.windowMs / 1000));
         const [totalHits] = await getRedis()
@@ -110,8 +119,8 @@ class WorkerSafeRateLimitStore implements Store {
   }
 }
 
-function createStore(windowMs: number): Store {
-  return new WorkerSafeRateLimitStore(windowMs);
+function createStore(windowMs: number, preferEdgeMemory = false): Store {
+  return new WorkerSafeRateLimitStore(windowMs, preferEdgeMemory);
 }
 
 export const globalRateLimit = rateLimit({
@@ -120,7 +129,17 @@ export const globalRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: keyGenerator('global'),
-  store: createStore(config.rateLimit.global.windowMs),
+  store: createStore(config.rateLimit.global.windowMs, true),
+  skip: (req) =>
+    req.path === '/health' ||
+    req.path === '/metrics' ||
+    req.path === '/robots.txt' ||
+    req.path === '/sitemap.xml' ||
+    req.path === '/llms.txt' ||
+    req.path === '/llms-full.txt' ||
+    req.path === '/site.webmanifest' ||
+    req.path === '/manifest.json' ||
+    req.path.startsWith('/.well-known/'),
   message: { error: 'Too many requests, please try again later.' },
 });
 

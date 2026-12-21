@@ -1173,7 +1173,6 @@ ${renderSeoHead(developersSeo)}
           <span class="status-dot"></span>
           <span>v1.0</span>
         </div>
-        <a href="/admin" class="admin-link-btn">Admin Studio</a>
       </div>
     </div>
   </div>

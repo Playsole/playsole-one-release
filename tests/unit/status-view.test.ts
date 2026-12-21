@@ -36,7 +36,7 @@ describe('Live System Status View (statusView.ts)', () => {
     expect(html).toContain('href="/grants"');
     expect(html).toContain('href="/developers"');
     expect(html).toContain('href="/status"');
-    expect(html).toContain('href="/admin"');
+    expect(html).not.toContain('href="/admin"');
     expect(html).toContain('onclick="toggleStatusMobileNav(false)"');
   });
 

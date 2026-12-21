@@ -9,6 +9,29 @@ export interface DispatchOptions {
 
 const _serviceRegistry: Record<string, (req: any, res: any, next: (err?: any) => void) => void> = {};
 
+let _waitUntil: ((promise: Promise<unknown>) => void) | null = null;
+
+/** Register the Cloudflare Worker ExecutionContext.waitUntil hook for background work. */
+export function setWaitUntil(fn: ((promise: Promise<unknown>) => void) | null): void {
+  _waitUntil = fn;
+}
+
+/**
+ * Schedule non-blocking background work. On Cloudflare Workers this registers
+ * the promise with ctx.waitUntil() so it completes after the Response is sent;
+ * on Node.js it safely swallows unhandled rejections.
+ */
+export function runInBackground(promise: Promise<unknown>): void {
+  const safe = promise.catch(() => {});
+  if (_waitUntil) {
+    try {
+      _waitUntil(safe);
+    } catch {
+      // Ignore if called outside active request context
+    }
+  }
+}
+
 export function registerInternalService(
   name: string,
   app: (req: any, res: any, next: (err?: any) => void) => void

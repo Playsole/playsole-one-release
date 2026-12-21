@@ -16,7 +16,7 @@ import {
   getSessions, revokeSession,
   requestEmailRecovery, consumeRecoveryToken, resetMfaForRecovery,
 } from '../bffClient';
-import { internalSecretHeaders, getSupabase, getStateStore, createLogger, audit, dispatchToExpress, getInternalService, cleanIp, formatUserAgent, formatDeviceLabel, getClientIp, detectCountry, detectCountrySync } from '@playsole-one/shared';
+import { internalSecretHeaders, getSupabase, getStateStore, createLogger, audit, runInBackground, dispatchToExpress, getInternalService, cleanIp, formatUserAgent, formatDeviceLabel, getClientIp, detectCountry, detectCountrySync } from '@playsole-one/shared';
 import { config } from '../config';
 import { sessionCookieName, sessionCookieOptions, deviceCookieName, ssoCookieDomain } from '../cookies';
 import { authRateLimit, apiRateLimit } from '../middleware/rateLimit';
@@ -51,6 +51,7 @@ router.use('/security/webauthn', express.json());
 const stateStore = getStateStore();
 const PENDING_AUTH_TTL_MS = 10 * 60 * 1000;
 const PENDING_MFA_TTL_MS = 10 * 60 * 1000;
+const firstPartyClientCache = new Map<string, { firstParty: boolean; cachedAt: number }>();
 
 // Login step-up: after a successful password/magic-link check we do NOT create
 // the session yet if the user has MFA enabled — we park their verified
@@ -199,26 +200,30 @@ async function trackUserDevice(
   if (!deviceId) {
     res.cookie(deviceCookieName(), fingerprint, { ...sessionCookieOptions(), maxAge: 365 * 86400 * 1000 });
   }
-  try {
-    const label = formatDeviceLabel(userAgent);
-    const country = detectCountrySync(req);
-    const reported = await reportDevice(userId, tenantId, {
-      fingerprint,
-      label,
-      userAgent,
-      ipAddress,
-      country,
-    }, supabaseAccessToken);
-    if (reported.riskSignals.length > 0) {
-      await createRiskAlert(userId, tenantId, {
-        id: randomUUID(),
-        signals: reported.riskSignals,
-        deviceLabel: reported.device?.label ?? label,
-        at: Date.now(),
-        seen: false,
-      });
-    }
-  } catch { /* non-fatal */ }
+  const label = formatDeviceLabel(userAgent);
+  const country = detectCountrySync(req);
+  // Fire-and-forget device reporting (registered with ctx.waitUntil on Workers)
+  // so login redirects immediately without blocking on Security + Supabase + Redis.
+  runInBackground((async () => {
+    try {
+      const reported = await reportDevice(userId, tenantId, {
+        fingerprint,
+        label,
+        userAgent,
+        ipAddress,
+        country,
+      }, supabaseAccessToken);
+      if (reported.riskSignals.length > 0) {
+        await createRiskAlert(userId, tenantId, {
+          id: randomUUID(),
+          signals: reported.riskSignals,
+          deviceLabel: reported.device?.label ?? label,
+          at: Date.now(),
+          seen: false,
+        });
+      }
+    } catch { /* non-fatal */ }
+  })());
 }
 
 async function startMfaStepUp(
@@ -864,23 +869,32 @@ router.get('/authorize', authRateLimit, async (req, res) => {
       return;
     }
 
-    // Enforce the client's MFA policy before consent/authorization. If this
-    // session has not completed MFA yet, send the user through the step-up
-    // challenge (or ask them to set up MFA if they have no methods).
-    if (!req.mfaPassed && await getClientMfaPolicy(req.userId, req.tenantId, clientId)) {
-      if (await startMfaStepUpForSession(req, res, clientId)) return;
-    }
+    // Enforce the client's MFA policy and resolve first-party status in parallel
+    const needsMfaCheck = !req.mfaPassed;
+    const prefixFirstParty = clientId === 'playsole-dev' || clientId.startsWith('playsole-');
 
-    // Determine if this is a first-party Playsole client (auto sign-in, bypass consent)
-    let isFirstParty = clientId === 'playsole-dev' || clientId.startsWith('playsole-');
-    if (!isFirstParty) {
-      try {
-        const supabase = getSupabase();
-        const { data } = await supabase.from('clients').select('first_party').eq('client_id', clientId).maybeSingle();
-        if (data?.first_party) isFirstParty = true;
-      } catch {
-        // Non-blocking fallback
-      }
+    const [mfaRequired, isFirstParty] = await Promise.all([
+      needsMfaCheck ? getClientMfaPolicy(req.userId, req.tenantId, clientId) : Promise.resolve(false),
+      prefixFirstParty
+        ? Promise.resolve(true)
+        : (async () => {
+            const cached = firstPartyClientCache.get(clientId);
+            if (cached && Date.now() - cached.cachedAt < 60_000) return cached.firstParty;
+            try {
+              const supabase = getSupabase();
+              const { data } = await supabase.from('clients').select('first_party').eq('client_id', clientId).maybeSingle();
+              const fp = Boolean(data?.first_party);
+              if (firstPartyClientCache.size > 500) firstPartyClientCache.clear();
+              firstPartyClientCache.set(clientId, { firstParty: fp, cachedAt: Date.now() });
+              return fp;
+            } catch {
+              return false;
+            }
+          })(),
+    ]);
+
+    if (mfaRequired) {
+      if (await startMfaStepUpForSession(req, res, clientId)) return;
     }
 
     if (!isFirstParty) {
@@ -1340,7 +1354,7 @@ router.get('/account/export', async (req, res) => {
 });
 
 // POST /account/delete — GDPR Right to Erasure / Account Deletion (Item 53)
-router.post('/account/delete', async (req, res) => {
+router.post('/account/delete', express.urlencoded({ extended: false }), verifyCsrf, async (req, res) => {
   if (!req.userId) {
     res.redirect(302, '/login');
     return;
@@ -1398,7 +1412,7 @@ router.get('/grants', async (req, res) => {
   }
 });
 
-router.post('/grants/revoke/:id', async (req, res) => {
+router.post('/grants/revoke/:id', express.urlencoded({ extended: false }), verifyCsrf, async (req, res) => {
   if (!req.userId) {
     res.status(401).json({ error: 'unauthenticated' });
     return;
@@ -1515,12 +1529,13 @@ async function getDeveloperAdminStatus(userId: string, userEmail?: string): Prom
 }
 
 async function loadDashboardData(userId: string, tenantId: string | undefined, supabaseAccessToken: string | undefined) {
-  const [profile, mfaStatus, sessions, devices, grants] = await Promise.all([
+  const [profile, mfaStatus, sessions, devices, grants, devAdminStatus] = await Promise.all([
     getProfile(userId, tenantId, supabaseAccessToken),
     getMfaStatus(userId, tenantId, supabaseAccessToken),
     getSessions(userId),
     getDevices(userId, tenantId, supabaseAccessToken),
     getGrants(userId, tenantId, supabaseAccessToken),
+    getDeveloperAdminStatus(userId),
   ]);
   const seenIds = new Set<string>();
   const dedupedSessions = sessions.filter((s) => {
@@ -1529,7 +1544,7 @@ async function loadDashboardData(userId: string, tenantId: string | undefined, s
     return true;
   });
 
-  const { isDeveloperAdmin, role } = await getDeveloperAdminStatus(userId, profile?.email);
+  const { isDeveloperAdmin, role } = devAdminStatus;
   let developerApps: DeveloperApp[] = [];
 
   try {
@@ -1613,12 +1628,14 @@ router.get('/dashboard', async (req, res) => {
   }
 
   try {
-    const data = await loadDashboardData(req.userId, req.tenantId, req.supabaseAccessToken);
+    const [data, alerts] = await Promise.all([
+      loadDashboardData(req.userId, req.tenantId, req.supabaseAccessToken),
+      listRiskAlerts(req.userId),
+    ]);
     if (!data.profile?.emailVerified) {
       res.redirect(302, '/verify-email');
       return;
     }
-    const alerts = await listRiskAlerts(req.userId);
     const activeTab = (req.query.tab as any) || 'overview';
     const message = req.query.message as string | undefined;
     const error = req.query.error as string | undefined;
@@ -1646,12 +1663,14 @@ router.get('/security', async (req, res) => {
     return;
   }
   try {
-    const data = await loadDashboardData(req.userId, req.tenantId, req.supabaseAccessToken);
+    const [data, alerts] = await Promise.all([
+      loadDashboardData(req.userId, req.tenantId, req.supabaseAccessToken),
+      listRiskAlerts(req.userId),
+    ]);
     if (!data.profile?.emailVerified) {
       res.redirect(302, '/verify-email');
       return;
     }
-    const alerts = await listRiskAlerts(req.userId);
     res.send(dashboardPage({ ...data, currentSessionId: req.sessionId }, {
       activeTab: 'security',
       message: req.query.message as string,
@@ -1785,7 +1804,7 @@ router.post('/security/devices/:id/remove', async (req, res) => {
   res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device forgotten.'));
 });
 
-function logoutHandler(req: Request, res: Response) {
+async function logoutHandler(req: Request, res: Response) {
   const cookieName = sessionCookieName();
   const sessionId =
     req.cookies?.[cookieName] ||
@@ -1796,7 +1815,7 @@ function logoutHandler(req: Request, res: Response) {
   if (sessionId) {
     try {
       invalidateSessionCache(sessionId);
-      void deleteSession(sessionId);
+      await deleteSession(sessionId);
     } catch { /* ignore */ }
 
     const domain = ssoCookieDomain();
@@ -1820,7 +1839,7 @@ router.get('/developer', (req: Request, res: Response) => {
   res.redirect(302, '/dashboard?tab=developer');
 });
 
-router.post('/developer/apps', express.urlencoded({ extended: false }), express.json(), async (req: Request, res: Response) => {
+router.post('/developer/apps', express.urlencoded({ extended: false }), express.json(), verifyCsrf, async (req: Request, res: Response) => {
   if (!req.userId) {
     res.redirect(302, '/login?return_to=' + encodeURIComponent('/dashboard?tab=developer'));
     return;
@@ -1931,7 +1950,7 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
   }
 });
 
-router.post('/developer/apps/:id/rotate-secret', async (req: Request, res: Response) => {
+router.post('/developer/apps/:id/rotate-secret', express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   if (!req.userId) {
     res.redirect(302, '/login');
     return;
@@ -1989,7 +2008,124 @@ router.post('/developer/apps/:id/rotate-secret', async (req: Request, res: Respo
   }
 });
 
-router.post('/developer/apps/:id/delete', async (req: Request, res: Response) => {
+router.post(
+  ['/developer/apps/:id/update', '/developer/apps/:id/redirect-uris'],
+  express.urlencoded({ extended: false }),
+  express.json(),
+  async (req: Request, res: Response) => {
+    if (!req.userId) {
+      res.redirect(302, '/login?return_to=' + encodeURIComponent('/dashboard?tab=developer'));
+      return;
+    }
+
+    const clientDbId = req.params.id;
+    try {
+      const redirectUrisRaw = req.body.redirectUris || '';
+      const appNameInput = typeof req.body.appName === 'string' ? req.body.appName.trim() : '';
+
+      const redirectUris = (
+        typeof redirectUrisRaw === 'string' ? redirectUrisRaw.split(/[\r\n,]+/) : Array.isArray(redirectUrisRaw) ? redirectUrisRaw : []
+      )
+        .map((u: string) => String(u).trim())
+        .filter(Boolean);
+
+      if (redirectUris.length === 0) {
+        res.redirect(
+          302,
+          '/dashboard?tab=developer&error=' + encodeURIComponent('At least one Redirect URI is required.')
+        );
+        return;
+      }
+
+      for (const uri of redirectUris) {
+        try {
+          const parsed = new URL(uri);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new Error();
+          }
+          if (
+            parsed.protocol === 'http:' &&
+            parsed.hostname !== 'localhost' &&
+            parsed.hostname !== '127.0.0.1'
+          ) {
+            res.redirect(
+              302,
+              '/dashboard?tab=developer&error=' +
+                encodeURIComponent(`Insecure redirect URI ${uri}. Production URIs must use HTTPS.`)
+            );
+            return;
+          }
+        } catch {
+          res.redirect(
+            302,
+            '/dashboard?tab=developer&error=' + encodeURIComponent(`Invalid redirect URI: ${uri}`)
+          );
+          return;
+        }
+      }
+
+      const supabase = getSupabase();
+      const { isDeveloperAdmin } = await getDeveloperAdminStatus(req.userId);
+
+      const { data: client, error: fetchErr } = await supabase
+        .from('clients')
+        .select('id, client_id, app_name, owner_user_id')
+        .eq('id', clientDbId)
+        .maybeSingle();
+
+      if (fetchErr || !client) {
+        res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('Application not found.'));
+        return;
+      }
+
+      if (client.owner_user_id && client.owner_user_id !== req.userId && !isDeveloperAdmin) {
+        res.redirect(
+          302,
+          '/dashboard?tab=developer&error=' +
+            encodeURIComponent('You do not have permission to modify this application.')
+        );
+        return;
+      }
+
+      const updatePayload: Record<string, any> = {
+        redirect_uris: redirectUris,
+      };
+      if (appNameInput) {
+        updatePayload.app_name = appNameInput;
+      }
+
+      const { error: updateErr } = await supabase
+        .from('clients')
+        .update(updatePayload)
+        .eq('id', clientDbId);
+
+      if (updateErr) throw updateErr;
+
+      await audit({
+        eventType: 'developer.client.updated',
+        clientId: client.client_id,
+        userId: req.userId,
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+        metadata: { redirectUris, appName: appNameInput || client.app_name },
+      });
+
+      res.redirect(
+        302,
+        '/dashboard?tab=developer&message=' +
+          encodeURIComponent(`Callback URLs updated for "${appNameInput || client.app_name || client.client_id}".`)
+      );
+    } catch (err: any) {
+      logger.error({ err, clientDbId }, 'POST /developer/apps/:id/update failed');
+      res.redirect(
+        302,
+        '/dashboard?tab=developer&error=' + encodeURIComponent(err.message || 'Failed to update callback URLs.')
+      );
+    }
+  }
+);
+
+router.post('/developer/apps/:id/delete', express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   if (!req.userId) {
     res.redirect(302, '/login');
     return;

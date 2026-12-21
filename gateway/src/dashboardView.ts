@@ -2444,7 +2444,8 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
                   </div>
                 </div>
 
-                <div style="display:flex;align-items:center;gap:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <button type="button" class="btn-island-secondary btn-sm" onclick="toggleEditRedirectUris('${escapeHtml(app.id)}')">Edit Callback URLs</button>
                   ${!app.publicClient ? `
                   <form method="POST" action="/developer/apps/${escapeHtml(app.id)}/rotate-secret" data-confirm="Rotate secret for &quot;${escapeHtml(app.appName)}&quot;? Any existing integration using the old secret will fail immediately until re-configured.">
                     <button type="submit" class="btn-island-secondary btn-sm">Rotate Secret</button>
@@ -2465,12 +2466,24 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
                 </div>
 
                 <div>
-                  <span style="font-size:12px;font-weight:600;color:var(--text-secondary);display:block;margin-bottom:6px;">Allowed Redirect URIs:</span>
-                  <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                    <span style="font-size:12px;font-weight:600;color:var(--text-secondary);">Allowed Redirect URIs:</span>
+                  </div>
+                  <div id="view-uris-${escapeHtml(app.id)}" style="display:flex;flex-wrap:wrap;gap:6px;">
                     ${(app.redirectUris && app.redirectUris.length > 0)
                       ? app.redirectUris.map((u) => `<code style="font-family:monospace;font-size:12px;background:#fff;padding:2px 8px;border:1px solid #cbd5e1;border-radius:6px;color:#334155;">${escapeHtml(u)}</code>`).join('')
                       : '<span style="font-size:12px;color:var(--text-muted);font-style:italic;">No redirect URIs configured</span>'}
                   </div>
+                  <form method="POST" action="/developer/apps/${escapeHtml(app.id)}/update" id="edit-uris-${escapeHtml(app.id)}" style="display:none;margin-top:10px;">
+                    <label for="textarea-uris-${escapeHtml(app.id)}" style="display:block;font-size:11px;font-weight:600;color:var(--text-muted);margin-bottom:6px;">
+                      One callback URL per line or comma-separated (HTTPS required for production; HTTP allowed for localhost)
+                    </label>
+                    <textarea id="textarea-uris-${escapeHtml(app.id)}" name="redirectUris" rows="3" required style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;background:#fff;color:#0f172a;resize:vertical;">${escapeHtml((app.redirectUris || []).join('\n'))}</textarea>
+                    <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px;">
+                      <button type="button" class="btn-island-secondary btn-sm" onclick="toggleEditRedirectUris('${escapeHtml(app.id)}', false)">Cancel</button>
+                      <button type="submit" class="btn-island-primary btn-sm">Save Callback URLs</button>
+                    </div>
+                  </form>
                 </div>
               </div>
             </div>
@@ -3175,6 +3188,18 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
   function closeRegisterAppModal() {
     var m = document.getElementById('registerAppModal');
     if (m) m.classList.remove('open');
+  }
+
+  function toggleEditRedirectUris(appId, forceState) {
+    var formEl = document.getElementById('edit-uris-' + appId);
+    if (!formEl) return;
+    var isHidden = formEl.style.display === 'none' || !formEl.style.display;
+    var shouldShow = typeof forceState === 'boolean' ? forceState : isHidden;
+    formEl.style.display = shouldShow ? 'block' : 'none';
+    if (shouldShow) {
+      var ta = document.getElementById('textarea-uris-' + appId);
+      if (ta) ta.focus();
+    }
   }
 
   function copyTextToClipboard(text, successMsg) {

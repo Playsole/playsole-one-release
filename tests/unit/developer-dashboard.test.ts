@@ -62,6 +62,8 @@ describe('Developer Dashboard & Role Suite', () => {
     expect(html).toContain('skybattle-royale');
     expect(html).toContain('https://skybattle.io/callback');
     expect(html).toContain('http://localhost:3000/callback');
+    expect(html).toContain('Edit Callback URLs');
+    expect(html).toContain('/developer/apps/client-uuid-1/update');
     expect(html).toContain('/developer/apps/client-uuid-1/rotate-secret');
     expect(html).toContain('/developer/apps/client-uuid-1/delete');
     expect(html).toContain('Confidential');

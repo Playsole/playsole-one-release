@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { findUserByEmail, getUserById, registerWithSupabaseAuth, loginWithSupabaseAuth, verifySupabaseOtp, resendSupabaseOtp, createMagicLink, consumeMagicLink, createSupabaseSessionForUser, isUserLockedOut, recordLoginFailure, recordLoginSuccess } from '../store';
 import { sendMagicLinkEmail } from '../email';
 import { config } from '../config';
-import { requireInternalSecret, DEFAULT_TENANT_ID, audit } from '@playsole-one/shared';
+import { requireInternalSecret, DEFAULT_TENANT_ID, audit, runInBackground } from '@playsole-one/shared';
 
 const router = Router();
 
@@ -55,8 +55,8 @@ router.post('/api/login', requireInternalSecret, async (req, res) => {
     return;
   }
 
-  await recordLoginSuccess(email, result.user.id, result.user.tenantId, ip, ua);
-  void audit({ eventType: 'user.login', userId: result.user.id, tenantId: result.user.tenantId });
+  runInBackground(recordLoginSuccess(email, result.user.id, result.user.tenantId, ip, ua));
+  runInBackground(audit({ eventType: 'user.login', userId: result.user.id, tenantId: result.user.tenantId }));
 
   res.json({
     userId: result.user.id,

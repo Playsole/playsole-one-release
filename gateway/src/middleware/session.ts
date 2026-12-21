@@ -28,7 +28,7 @@ interface CachedSession {
 }
 
 const sessionCache = new Map<string, CachedSession>();
-const SESSION_CACHE_TTL_MS = 10_000;
+const SESSION_CACHE_TTL_MS = 60_000;
 const MAX_SESSION_CACHE_SIZE = 5000;
 
 export function invalidateSessionCache(sessionId?: string): void {

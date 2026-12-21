@@ -1,17 +1,21 @@
 import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
-import { getSupabase, audit, createLogger } from '@playsole-one/shared';
+import { getSupabase, getStateStore, audit, createLogger } from '@playsole-one/shared';
 import { adminDashboardPage, adminAccessDeniedPage, AdminUser, AdminClient, AdminTenant, AdminAuditLog } from '../adminView';
 import { invalidateSessionCacheForUser, cacheSession } from '../middleware/session';
-import { loginUser, createSession, revokeSessionsByUser } from '../bffClient';
+import { loginUser, createSession, revokeSessionsByUser, getMfaStatus } from '../bffClient';
 import { sessionCookieName, sessionCookieOptions } from '../cookies';
+import { authRateLimit } from '../middleware/rateLimit';
+import { verifyCsrf } from '../middleware/csrf';
 
 const logger = createLogger('gateway:admin');
 const router = Router();
+const stateStore = getStateStore();
+const PENDING_MFA_TTL_MS = 10 * 60 * 1000;
 
 // POST /admin/login — Dedicated Admin Authentication
 // Handles credentials submitted from the secret 'admin' modal on the Access Restricted page.
-router.post('/login', express.json(), express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
+router.post('/login', authRateLimit, express.json(), express.urlencoded({ extended: false }), async (req: Request, res: Response) => {
   const email = (req.body.email || '').trim().toLowerCase();
   const password = req.body.password;
 
@@ -72,6 +76,31 @@ router.post('/login', express.json(), express.urlencoded({ extended: false }), a
         return;
       }
       res.status(401).send(adminAccessDeniedPage('Access Restricted', result.errorDescription, email));
+      return;
+    }
+
+    // Enforce MFA if the admin account has 2FA enrolled
+    const mfaStatus = await getMfaStatus(result.userId, result.tenantId, result.supabaseAccessToken);
+    if (mfaStatus.hasMfa) {
+      const pendingId = crypto.randomUUID();
+      await stateStore.setJsonWithTtl(`pending-mfa:${pendingId}`, {
+        userId: result.userId,
+        tenantId: result.tenantId,
+        supabaseAccessToken: result.supabaseAccessToken,
+        supabaseRefreshToken: result.supabaseRefreshToken,
+        returnTo: '/admin',
+        hasWebAuthn: mfaStatus.methods.some((m) => m.type === 'webauthn'),
+        hasTotp: mfaStatus.methods.some((m) => m.type === 'totp'),
+        hasBackupCodes: mfaStatus.backupCodes.total > 0,
+        createdAt: Date.now(),
+      }, PENDING_MFA_TTL_MS);
+
+      const mfaRedirect = `/mfa/challenge?pending=${encodeURIComponent(pendingId)}`;
+      if (isJson) {
+        res.json({ ok: false, mfaRequired: true, redirect: mfaRedirect });
+        return;
+      }
+      res.redirect(302, mfaRedirect);
       return;
     }
 
@@ -303,7 +332,7 @@ router.get('/', requireAdminAuth, async (req: Request, res: Response) => {
 });
 
 // POST /admin/users/:id/suspend (Item 39)
-router.post('/users/:id/suspend', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/users/:id/suspend', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const userId = req.params.id;
   try {
     const supabase = getSupabase();
@@ -337,7 +366,7 @@ router.post('/users/:id/suspend', requireAdminAuth, async (req: Request, res: Re
 });
 
 // POST /admin/users/:id/unsuspend (Item 39)
-router.post('/users/:id/unsuspend', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/users/:id/unsuspend', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const userId = req.params.id;
   try {
     const supabase = getSupabase();
@@ -364,7 +393,7 @@ router.post('/users/:id/unsuspend', requireAdminAuth, async (req: Request, res: 
 });
 
 // POST /admin/users/:id/delete (Item 39)
-router.post('/users/:id/delete', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/users/:id/delete', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const userId = req.params.id;
   try {
     if (userId === req.userId) {
@@ -392,7 +421,7 @@ router.post('/users/:id/delete', requireAdminAuth, async (req: Request, res: Res
 });
 
 // POST /admin/clients (Item 40)
-router.post('/clients', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/clients', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   try {
     const { clientId, clientType, redirectUris, scopes } = req.body;
     if (!clientId || typeof clientId !== 'string' || !clientId.trim()) {
@@ -456,7 +485,7 @@ router.post('/clients', requireAdminAuth, async (req: Request, res: Response) =>
 });
 
 // POST /admin/clients/:id/rotate-secret (Item 40)
-router.post('/clients/:id/rotate-secret', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/clients/:id/rotate-secret', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const clientIdDb = req.params.id;
   try {
     const supabase = getSupabase();
@@ -498,7 +527,7 @@ router.post('/clients/:id/rotate-secret', requireAdminAuth, async (req: Request,
 });
 
 // POST /admin/clients/:id/delete (Item 40)
-router.post('/clients/:id/delete', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/clients/:id/delete', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const clientIdDb = req.params.id;
   try {
     const supabase = getSupabase();
@@ -522,7 +551,7 @@ router.post('/clients/:id/delete', requireAdminAuth, async (req: Request, res: R
 });
 
 // POST /admin/tenants (Item 41)
-router.post('/tenants', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/tenants', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   try {
     const { name, slug, domain } = req.body;
     if (!name || !slug) {
@@ -559,7 +588,7 @@ router.post('/tenants', requireAdminAuth, async (req: Request, res: Response) =>
 });
 
 // POST /admin/tenants/:id/delete (Item 41)
-router.post('/tenants/:id/delete', requireAdminAuth, async (req: Request, res: Response) => {
+router.post('/tenants/:id/delete', requireAdminAuth, express.urlencoded({ extended: false }), verifyCsrf, async (req: Request, res: Response) => {
   const tenantId = req.params.id;
   try {
     const supabase = getSupabase();

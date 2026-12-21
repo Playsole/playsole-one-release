@@ -341,12 +341,22 @@ export interface MfaPolicy {
   required: boolean;
 }
 
+const mfaPolicyCache = new Map<string, { required: boolean; cachedAt: number }>();
+const MFA_POLICY_CACHE_TTL_MS = 60_000;
+
 export async function getMfaPolicy(tenantId: string, clientId?: string): Promise<MfaPolicy | undefined> {
   if (clientId) {
-    const { data } = await getSupabase()
-      .from('mfa_policies').select('*')
-      .eq('tenant_id', tenantId).eq('client_id', clientId).maybeSingle();
-    if (data) return { id: data.id, tenantId: data.tenant_id, clientId: data.client_id ?? undefined, required: data.required };
+    const [clientRes, tenantRes] = await Promise.all([
+      getSupabase().from('mfa_policies').select('*').eq('tenant_id', tenantId).eq('client_id', clientId).maybeSingle(),
+      getSupabase().from('mfa_policies').select('*').eq('tenant_id', tenantId).is('client_id', null).maybeSingle(),
+    ]);
+    if (clientRes.data) {
+      return { id: clientRes.data.id, tenantId: clientRes.data.tenant_id, clientId: clientRes.data.client_id ?? undefined, required: clientRes.data.required };
+    }
+    if (tenantRes.data) {
+      return { id: tenantRes.data.id, tenantId: tenantRes.data.tenant_id, required: tenantRes.data.required };
+    }
+    return undefined;
   }
   const { data: tenantPolicy } = await getSupabase()
     .from('mfa_policies').select('*')
@@ -357,25 +367,38 @@ export async function getMfaPolicy(tenantId: string, clientId?: string): Promise
 
 /** Resolve the effective MFA requirement: tenant-wide default, then per-client override. */
 export async function isMfaRequired(tenantId: string, clientId?: string): Promise<boolean> {
-  if (clientId) {
-    const { data } = await getSupabase()
-      .from('mfa_policies').select('required')
-      .eq('tenant_id', tenantId).eq('client_id', clientId).maybeSingle();
-    if (data) return data.required;
+  const cacheKey = `${tenantId}:${clientId ?? ''}`;
+  const now = Date.now();
+  const cached = mfaPolicyCache.get(cacheKey);
+  if (cached && now - cached.cachedAt < MFA_POLICY_CACHE_TTL_MS) {
+    return cached.required;
   }
-  const { data: tenantPolicy } = await getSupabase()
-    .from('mfa_policies').select('required')
-    .eq('tenant_id', tenantId).is('client_id', null).maybeSingle();
-  return tenantPolicy?.required ?? false;
+
+  let required = false;
+  if (clientId) {
+    const [clientRes, tenantRes] = await Promise.all([
+      getSupabase().from('mfa_policies').select('required').eq('tenant_id', tenantId).eq('client_id', clientId).maybeSingle(),
+      getSupabase().from('mfa_policies').select('required').eq('tenant_id', tenantId).is('client_id', null).maybeSingle(),
+    ]);
+    required = clientRes.data ? clientRes.data.required : (tenantRes.data?.required ?? false);
+  } else {
+    const { data: tenantPolicy } = await getSupabase()
+      .from('mfa_policies').select('required')
+      .eq('tenant_id', tenantId).is('client_id', null).maybeSingle();
+    required = tenantPolicy?.required ?? false;
+  }
+
+  if (mfaPolicyCache.size > 500) mfaPolicyCache.clear();
+  mfaPolicyCache.set(cacheKey, { required, cachedAt: now });
+  return required;
 }
 
 export async function setMfaPolicy(tenantId: string, clientId: string | null, required: boolean): Promise<void> {
+  mfaPolicyCache.clear();
   const supabase = getSupabase();
-  const { data } = await supabase
-    .from('mfa_policies').select('id')
-    .eq('tenant_id', tenantId)
-    .eq('client_id', clientId === null ? null : clientId)
-    .maybeSingle();
+  let query = supabase.from('mfa_policies').select('id').eq('tenant_id', tenantId);
+  query = clientId === null ? query.is('client_id', null) : query.eq('client_id', clientId);
+  const { data } = await query.maybeSingle();
   if (data) {
     const { error } = await supabase
       .from('mfa_policies').update({ required, updated_at: new Date().toISOString() })

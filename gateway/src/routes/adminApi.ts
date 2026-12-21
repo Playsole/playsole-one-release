@@ -8,12 +8,29 @@ const router = Router();
 router.use(apiVersioningMiddleware({ version: '1.0' }));
 router.use(express.json());
 
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 // Middleware: Authenticate programmatic API requests via Bearer token or ADMIN_API_KEY
 function requireAdminApiKey(req: Request, res: Response, next: express.NextFunction): void {
   const authHeader = req.headers['authorization'];
   const apiKey = req.headers['x-admin-api-key'] as string | undefined;
 
-  const expectedSecret = process.env.ADMIN_API_KEY || process.env.INTERNAL_SHARED_SECRET || 'dev-internal-secret';
+  const configuredSecret = process.env.ADMIN_API_KEY || process.env.INTERNAL_SHARED_SECRET;
+  const isProd = process.env.NODE_ENV === 'production' || process.env.CLOUDFLARE_WORKER === 'true';
+  const expectedSecret = configuredSecret || (isProd ? '' : 'dev-internal-secret');
+
+  if (!expectedSecret) {
+    res.status(503).json({
+      error: 'service_unavailable',
+      message: 'Administrative API credentials are not configured on this server.',
+    });
+    return;
+  }
 
   let token = '';
   if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -22,7 +39,7 @@ function requireAdminApiKey(req: Request, res: Response, next: express.NextFunct
     token = apiKey.trim();
   }
 
-  if (!token || token !== expectedSecret) {
+  if (!token || !safeEqual(token, expectedSecret)) {
     res.status(401).json({
       error: 'unauthorized',
       message: 'Invalid or missing administrative API credentials.',

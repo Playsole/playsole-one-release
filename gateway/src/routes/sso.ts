@@ -3,8 +3,10 @@ import express, { Request, Response, Router } from 'express';
 import { getSupabase, getStateStore, audit, createLogger } from '@playsole-one/shared';
 import { renderAccountChooserView, AccountChooserUser } from '../accountChooserView';
 import { sessionCookieName, sessionCookieOptions, deviceCookieName, ssoCookieDomain } from '../cookies';
-import { deleteSession } from '../bffClient';
-import { invalidateSessionCache } from '../middleware/session';
+import { createSession, deleteSession } from '../bffClient';
+import { invalidateSessionCache, cacheSession } from '../middleware/session';
+import { validateReturnTo } from '../utils/returnTo';
+import { verifyCsrf } from '../middleware/csrf';
 
 const logger = createLogger('gateway:sso');
 const router = Router();
@@ -67,7 +69,7 @@ router.get('/accounts', async (req: Request, res: Response) => {
 
 // GET /sso/chooser (and alias /account-chooser) — Apple-style Account Chooser UI (Item 61)
 router.get(['/chooser', '/account-chooser'], async (req: Request, res: Response) => {
-  const returnTo = (req.query.return_to as string) || '/dashboard';
+  const returnTo = validateReturnTo(req.query.return_to as string | undefined, '/dashboard');
   const clientId = (req.query.client_id as string) || undefined;
   const message = (req.query.message as string) || undefined;
   const error = (req.query.error as string) || undefined;
@@ -106,7 +108,7 @@ router.get(['/chooser', '/account-chooser'], async (req: Request, res: Response)
 // GET & POST /sso/switch — Account switching (Item 62)
 router.all('/switch', async (req: Request, res: Response) => {
   const targetUserId = (req.query.user_id || req.body?.user_id) as string | undefined;
-  const returnTo = (req.query.return_to || req.body?.return_to || '/dashboard') as string;
+  const returnTo = validateReturnTo((req.query.return_to || req.body?.return_to) as string | undefined, '/dashboard');
 
   if (!targetUserId) {
     res.redirect(302, `/login?return_to=${encodeURIComponent(returnTo)}`);
@@ -124,7 +126,7 @@ router.all('/switch', async (req: Request, res: Response) => {
 });
 
 // POST /sso/handoff/create — Generate secure cross-device session handoff token (Item 64)
-router.post('/handoff/create', async (req: Request, res: Response) => {
+router.post('/handoff/create', verifyCsrf, async (req: Request, res: Response) => {
   if (!req.userId) {
     res.status(401).json({ error: 'unauthenticated' });
     return;
@@ -134,6 +136,8 @@ router.post('/handoff/create', async (req: Request, res: Response) => {
   const payload = {
     userId: req.userId,
     tenantId: req.tenantId,
+    supabaseAccessToken: req.supabaseAccessToken,
+    supabaseRefreshToken: req.supabaseRefreshToken,
     createdAt: Date.now(),
   };
 
@@ -170,9 +174,14 @@ router.post('/handoff/create', async (req: Request, res: Response) => {
 // GET /sso/handoff/:token — Claim cross-device session handoff on mobile / target browser (Item 64)
 router.get('/handoff/:token', async (req: Request, res: Response) => {
   const token = req.params.token;
-  const returnTo = (req.query.return_to as string) || '/dashboard';
+  const returnTo = validateReturnTo(req.query.return_to as string | undefined, '/dashboard');
 
-  const stored = await stateStore.getJson<{ userId: string; tenantId: string }>(`sso:handoff:${token}`);
+  const stored = await stateStore.getJson<{
+    userId: string;
+    tenantId: string;
+    supabaseAccessToken?: string;
+    supabaseRefreshToken?: string;
+  }>(`sso:handoff:${token}`);
   if (!stored) {
     res.redirect(302, `/login?error=${encodeURIComponent('Mobile handoff token has expired or is invalid.')}`);
     return;
@@ -181,22 +190,28 @@ router.get('/handoff/:token', async (req: Request, res: Response) => {
   // Consume single-use handoff token
   await stateStore.del(`sso:handoff:${token}`);
 
-  // Create session for user
+  // Create a full session via the session service (enforcing TTL, limits, and RLS tokens)
   try {
-    const supabase = getSupabase();
-    const sessionId = crypto.randomUUID();
-
-    const { error: sessionError } = await supabase.from('sessions').insert({
-      id: sessionId,
-      user_id: stored.userId,
-      tenant_id: stored.tenantId,
-      created_at: new Date().toISOString(),
+    const session = await createSession(
+      stored.userId,
+      stored.tenantId,
+      stored.supabaseAccessToken,
+      stored.supabaseRefreshToken,
+      {
+        mfaPassed: false,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      },
+    );
+    cacheSession({
+      ...session,
+      mfaPassed: false,
+      supabaseAccessToken: stored.supabaseAccessToken,
+      supabaseRefreshToken: stored.supabaseRefreshToken,
     });
 
-    if (sessionError) throw sessionError;
-
     // Set shared SSO session cookie
-    res.cookie(sessionCookieName(), sessionId, sessionCookieOptions());
+    res.cookie(sessionCookieName(), session.id, sessionCookieOptions());
 
     await audit({
       eventType: 'sso.handoff.claimed',
@@ -221,12 +236,12 @@ router.all('/logout', async (req: Request, res: Response) => {
     req.cookies?.['__Host-playsole_session'] ||
     req.cookies?.['playsole_session'];
 
-  const returnTo = (req.query.return_to || req.body?.return_to || '/login') as string;
+  const returnTo = validateReturnTo((req.query.return_to || req.body?.return_to) as string | undefined, '/login');
 
   if (sessionId) {
     try {
       invalidateSessionCache(sessionId);
-      void deleteSession(sessionId);
+      await deleteSession(sessionId);
     } catch {
       // Ignore deletion errors
     }

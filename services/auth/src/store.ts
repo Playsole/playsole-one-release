@@ -351,21 +351,23 @@ export async function countRecentFailedAttempts(email: string, windowMs: number)
 
 /** True when the user's lockout timer (or repeated recent failures) is active. */
 export async function isUserLockedOut(email: string): Promise<{ locked: boolean; retryAfterMs: number }> {
-  const user = await findUserByEmail(email);
+  const [userRes, recent] = await Promise.all([
+    getSupabase()
+      .from('users')
+      .select('locked_until')
+      .eq('primary_email', email)
+      .maybeSingle(),
+    countRecentFailedAttempts(email, config.lockoutWindowMs),
+  ]);
 
-  if (user) {
-    const { data } = await getSupabase()
-      .from('users').select('locked_until').eq('id', user.id).maybeSingle();
-    if (data?.locked_until) {
-      const until = new Date(data.locked_until).getTime();
-      const remaining = until - Date.now();
-      if (remaining > 0) return { locked: true, retryAfterMs: remaining };
-    }
+  if (userRes.data?.locked_until) {
+    const until = new Date(userRes.data.locked_until).getTime();
+    const remaining = until - Date.now();
+    if (remaining > 0) return { locked: true, retryAfterMs: remaining };
   }
 
   // Even without a user row (unknown email), cap attempts per email so the
   // endpoint can't be used to spray password guesses at many emails.
-  const recent = await countRecentFailedAttempts(email, config.lockoutWindowMs);
   if (recent >= config.maxFailedLoginAttempts) {
     return { locked: true, retryAfterMs: config.lockoutMs };
   }
@@ -494,11 +496,27 @@ function toClient(row: any): OidcClient {
   };
 }
 
+const clientCache = new Map<string, { client: OidcClient | undefined; cachedAt: number }>();
+const CLIENT_CACHE_TTL_MS = 60_000;
+
+export function invalidateClientCache(clientId?: string): void {
+  if (clientId) clientCache.delete(clientId);
+  else clientCache.clear();
+}
+
 export async function getClient(clientId: string): Promise<OidcClient | undefined> {
+  const now = Date.now();
+  const cached = clientCache.get(clientId);
+  if (cached && now - cached.cachedAt < CLIENT_CACHE_TTL_MS) {
+    return cached.client;
+  }
   try {
     const supabase = getSupabase();
     const { data } = await supabase.from('clients').select('*').eq('client_id', clientId).maybeSingle();
-    return data ? toClient(data) : undefined;
+    const client = data ? toClient(data) : undefined;
+    if (clientCache.size > 500) clientCache.clear();
+    clientCache.set(clientId, { client, cachedAt: now });
+    return client;
   } catch (err: any) {
     logger.warn({ err: err?.message, clientId }, 'Failed to fetch client from database');
     return undefined;
@@ -506,13 +524,7 @@ export async function getClient(clientId: string): Promise<OidcClient | undefine
 }
 
 export async function validateRedirectUri(clientId: string, redirectUri: string): Promise<boolean> {
-  try {
-    const supabase = getSupabase();
-    const { data } = await supabase.from('clients').select('redirect_uris').eq('client_id', clientId).maybeSingle();
-    if (!data) return false;
-    return data.redirect_uris?.includes(redirectUri) ?? false;
-  } catch (err: any) {
-    logger.warn({ err: err?.message, clientId, redirectUri }, 'Failed to validate redirect URI');
-    return false;
-  }
+  const client = await getClient(clientId);
+  if (!client) return false;
+  return client.redirectUris.includes(redirectUri);
 }

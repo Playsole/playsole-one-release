@@ -23,11 +23,18 @@ function verifyPkce(codeVerifier: string, codeChallenge: string): boolean {
   return hash.toString('base64url') === codeChallenge;
 }
 
+function timingSafeEquals(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function verifyClientSecret(providedSecret: string | undefined, storedSecretOrHash: string | undefined): boolean {
   if (!providedSecret || !storedSecretOrHash) return false;
   const hash = crypto.createHash('sha256').update(providedSecret).digest('hex');
-  if (hash.toLowerCase() === storedSecretOrHash.toLowerCase()) return true;
-  if (providedSecret === storedSecretOrHash) return true;
+  if (timingSafeEquals(hash.toLowerCase(), storedSecretOrHash.toLowerCase())) return true;
+  if (timingSafeEquals(providedSecret, storedSecretOrHash)) return true;
   return false;
 }
 
@@ -154,28 +161,27 @@ router.post('/token', async (req, res) => {
         return;
       }
 
-      // Create a real session row first so the refresh token's FK is satisfied.
-      const created = await createSession(authCode.userId as string, authCode.tenantId as string);
+      // Create a real session row tagged with clientId and fetch user profile in parallel
+      const [created, userRow] = await Promise.all([
+        createSession(authCode.userId as string, authCode.tenantId as string, {
+          clientId: authCode.clientId as string,
+          tokenType: jkt ? 'dpop' : 'bearer',
+        }),
+        (async () => {
+          try {
+            const { data } = await getSupabase()
+              .from('users')
+              .select('id, primary_email, display_name, avatar_url, email_verified')
+              .eq('id', authCode.userId)
+              .maybeSingle();
+            return data;
+          } catch {
+            return null;
+          }
+        })(),
+      ]);
       const sessionId = created.id;
       const family = randomUUID();
-
-      const accessToken = await signJwt(
-        { sub: authCode.userId as string, client_id: authCode.clientId, scope: authCode.scope, session_id: sessionId, ...(jkt ? { cnf: { jkt } } : {}) },
-        config.accessTokenTtlSec,
-      );
-
-      let userRow: any = null;
-      try {
-        const supabase = getSupabase();
-        const { data } = await supabase
-          .from('users')
-          .select('id, primary_email, display_name, avatar_url, email_verified')
-          .eq('id', authCode.userId)
-          .maybeSingle();
-        userRow = data;
-      } catch {
-        // Non-blocking fallback
-      }
 
       const host = req.get('x-forwarded-host') || req.get('host');
       let issuer = config.issuer;
@@ -210,9 +216,14 @@ router.post('/token', async (req, res) => {
       if (userRow?.email_verified !== undefined) idTokenPayload.email_verified = userRow.email_verified;
       if (avatarUrl) idTokenPayload.picture = avatarUrl;
 
-      const idToken = await signJwt(idTokenPayload, config.accessTokenTtlSec);
-
-      const refreshToken = await createRefreshToken(sessionId, authCode.tenantId as string, family, 1, config.refreshTokenTtlSec);
+      const [accessToken, idToken, refreshToken] = await Promise.all([
+        signJwt(
+          { sub: authCode.userId as string, client_id: authCode.clientId, scope: authCode.scope, session_id: sessionId, ...(jkt ? { cnf: { jkt } } : {}) },
+          config.accessTokenTtlSec,
+        ),
+        signJwt(idTokenPayload, config.accessTokenTtlSec),
+        createRefreshToken(sessionId, authCode.tenantId as string, family, 1, config.refreshTokenTtlSec),
+      ]);
 
       void audit({ eventType: 'oauth.authorization_code_granted', userId: authCode.userId as string, clientId: authCode.clientId, tenantId: authCode.tenantId as string, metadata: { dpop: jkt ? true : false } });
 

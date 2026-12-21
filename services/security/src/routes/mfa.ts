@@ -31,12 +31,13 @@ router.get('/mfa/status', async (req, res) => {
   const auth = requireUser(req, res);
   if (!auth) return;
 
-  const state = await getUserMfaState(auth.userId);
-  const totp = await listTotpMethods(auth.userId);
-  const webauthn = await listWebAuthnCredentials(auth.userId);
-  const backupCodes = await getBackupCodeStats(auth.userId);
   const clientId = req.query.client_id && typeof req.query.client_id === 'string' ? req.query.client_id : undefined;
-  const mfaRequired = await isMfaRequired(auth.tenantId ?? '00000000-0000-0000-0000-000000000001', clientId);
+  const [totp, webauthn, backupCodes, mfaRequired] = await Promise.all([
+    listTotpMethods(auth.userId),
+    listWebAuthnCredentials(auth.userId),
+    getBackupCodeStats(auth.userId),
+    isMfaRequired(auth.tenantId ?? '00000000-0000-0000-0000-000000000001', clientId),
+  ]);
 
   const verifiedTotp = totp.filter((t) => t.verified);
   const primaryMethods = [

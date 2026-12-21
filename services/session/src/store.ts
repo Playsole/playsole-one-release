@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { getSupabase, createLogger } from '@playsole-one/shared';
+import { randomUUID, createHash } from 'node:crypto';
+import { getSupabase, getStateStore, audit, runInBackground, createLogger } from '@playsole-one/shared';
 
 const logger = createLogger('session');
 
@@ -56,31 +56,52 @@ function toSession(row: any): StoredSession {
 }
 
 const MAX_CONCURRENT_SESSIONS = parseInt(process.env.MAX_CONCURRENT_SESSIONS || '5', 10);
+const MAX_CONCURRENT_CLIENT_SESSIONS = parseInt(process.env.MAX_CONCURRENT_CLIENT_SESSIONS || '10', 10);
+const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
+
+function sessionActivityMs(s: StoredSession): number {
+  return s.lastSeenAt ? new Date(s.lastSeenAt).getTime() : s.createdAt;
+}
 
 export async function createSession(input: SessionCreateInput): Promise<StoredSession> {
   const supabase = getSupabase();
 
-  // Deduplicate and enforce concurrent session limit per user (Item 50)
+  // Deduplicate and enforce concurrent session limits per user (Item 50).
+  // Keep Playsole One BFF browser sessions (no clientId) isolated from OAuth
+  // client token sessions (clientId set) so OAuth token exchanges for apps
+  // like first-party clients can never evict the user's active browser session.
   try {
     const active = await listSessionsByUser(input.userId);
 
-    // 1. Deduplicate: if an active session with identical user-agent exists for this user,
-    // revoke the old session to keep the session list clean and prevent zombie sessions.
-    const duplicate = active.find(
-      (s) => (s.userAgent && input.userAgent && s.userAgent === input.userAgent) ||
-             (s.ipAddress && input.ipAddress && s.ipAddress === input.ipAddress && s.userAgent === input.userAgent)
-    );
-    if (duplicate) {
-      await revokeSession(duplicate.id);
-    }
+    if (input.clientId) {
+      const clientSessions = active.filter((s) => s.clientId === input.clientId);
+      if (clientSessions.length >= MAX_CONCURRENT_CLIENT_SESSIONS) {
+        const sorted = [...clientSessions].sort((a, b) => sessionActivityMs(a) - sessionActivityMs(b));
+        const toEvict = sorted.slice(0, clientSessions.length - MAX_CONCURRENT_CLIENT_SESSIONS + 1);
+        for (const s of toEvict) {
+          await revokeSession(s.id);
+        }
+      }
+    } else {
+      const browserSessions = active.filter((s) => !s.clientId);
 
-    // 2. Concurrent session limit: evict oldest sessions when limit reached
-    const remaining = active.filter((s) => s.id !== duplicate?.id);
-    if (remaining.length >= MAX_CONCURRENT_SESSIONS) {
-      const sorted = [...remaining].sort((a, b) => a.createdAt - b.createdAt);
-      const toEvict = sorted.slice(0, remaining.length - MAX_CONCURRENT_SESSIONS + 1);
-      for (const s of toEvict) {
-        await revokeSession(s.id);
+      // 1. Deduplicate: if an active browser session with identical user-agent exists for this user,
+      // revoke the old session to keep the session list clean and prevent zombie sessions.
+      const duplicate = input.userAgent
+        ? browserSessions.find((s) => s.userAgent === input.userAgent)
+        : undefined;
+      if (duplicate) {
+        await revokeSession(duplicate.id);
+      }
+
+      // 2. Concurrent browser session limit: evict least-recently-active browser sessions when limit reached
+      const remaining = browserSessions.filter((s) => s.id !== duplicate?.id);
+      if (remaining.length >= MAX_CONCURRENT_SESSIONS) {
+        const sorted = [...remaining].sort((a, b) => sessionActivityMs(a) - sessionActivityMs(b));
+        const toEvict = sorted.slice(0, remaining.length - MAX_CONCURRENT_SESSIONS + 1);
+        for (const s of toEvict) {
+          await revokeSession(s.id);
+        }
       }
     }
   } catch (err) {
@@ -127,6 +148,9 @@ export async function getSession(id: string): Promise<StoredSession | undefined>
   if (nowMs - lastActive > 30 * 86400 * 1000) {
     await revokeSession(session.id).catch(() => {});
     return undefined;
+  }
+  if (nowMs - lastActive > TOUCH_INTERVAL_MS) {
+    runInBackground(touchSession(session.id));
   }
   return session;
 }
@@ -274,7 +298,13 @@ export async function createRefreshToken(sessionId: string, tenantId: string, fa
   return token;
 }
 
+const USED_REFRESH_TOKEN_TTL_MS = 7 * 86400 * 1000;
+
 export async function consumeRefreshToken(token: string): Promise<StoredRefreshToken | null> {
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const usedKey = `rt:used:${tokenHash}`;
+  const stateStore = getStateStore();
+
   try {
     const supabase = getSupabase();
     const { data } = await supabase
@@ -284,7 +314,36 @@ export async function consumeRefreshToken(token: string): Promise<StoredRefreshT
       .gt('expires_at', new Date().toISOString())
       .select()
       .maybeSingle();
-    if (!data) return null;
+
+    if (!data) {
+      // Reuse / theft detection: if this token was already consumed earlier,
+      // revoke its entire token family and backing session immediately.
+      const reused = await stateStore.getJson<{ family: string; sessionId: string; tenantId: string }>(usedKey);
+      if (reused) {
+        logger.warn({ family: reused.family, sessionId: reused.sessionId }, 'Refresh token reuse detected — revoking family and session');
+        await Promise.all([
+          revokeRefreshTokensByFamily(reused.family).catch(() => {}),
+          revokeSession(reused.sessionId).catch(() => {}),
+          stateStore.del(usedKey).catch(() => {}),
+          audit({
+            eventType: 'oauth.refresh_token_reuse_detected',
+            tenantId: reused.tenantId,
+            metadata: { family: reused.family, sessionId: reused.sessionId },
+          }),
+        ]);
+      }
+      return null;
+    }
+
+    // Record consumed token hash so any replay triggers family revocation
+    runInBackground(
+      stateStore.setJsonWithTtl(
+        usedKey,
+        { family: data.family, sessionId: data.session_id, tenantId: data.tenant_id },
+        USED_REFRESH_TOKEN_TTL_MS,
+      ),
+    );
+
     return {
       token: data.token, sessionId: data.session_id, tenantId: data.tenant_id,
       family: data.family, sequence: data.sequence,

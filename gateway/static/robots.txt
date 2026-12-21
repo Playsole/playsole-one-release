@@ -1,10 +1,13 @@
 # https://www.robotstxt.org/robotstxt.html
+# Welcome search engines and AI answer engines (GEO) on public documentation and pages
 User-agent: *
 Allow: /
 Allow: /developers
 Allow: /status
 Allow: /privacy
 Allow: /terms
+Allow: /llms.txt
+Allow: /llms-full.txt
 Allow: /.well-known/
 Allow: /logo.png
 Allow: /logo.svg
@@ -30,5 +33,58 @@ Disallow: /security/
 Disallow: /grants
 Disallow: /grants/
 Disallow: /consent
+Disallow: /sso/
+Disallow: /account-chooser
+
+# Explicitly welcome AI search & generative answer crawlers for GEO citation
+User-agent: OAI-SearchBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: ChatGPT-User
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: PerplexityBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: ClaudeBot
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
+
+User-agent: Google-Extended
+Allow: /
+Allow: /developers
+Allow: /status
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /api/
+Disallow: /dashboard
+Disallow: /admin
 
 Sitemap: https://one.playsole.xyz/sitemap.xml

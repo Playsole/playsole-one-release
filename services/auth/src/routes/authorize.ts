@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireInternalSecret } from '@playsole-one/shared';
 import { createAuthCode } from '../sessionClient';
-import { getClient, validateRedirectUri } from '../store';
+import { getClient } from '../store';
 import { config } from '../config';
 
 const router = Router();
@@ -36,8 +36,7 @@ router.get('/authorize', requireInternalSecret, async (req, res) => {
       return;
     }
 
-    const isValidRedirect = await validateRedirectUri(client_id, redirect_uri);
-    if (!isValidRedirect) {
+    if (!client.redirectUris.includes(redirect_uri)) {
       res.status(400).json({ error: 'invalid_request', error_description: 'redirect_uri does not match registered client.' });
       return;
     }

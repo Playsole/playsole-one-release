@@ -28,8 +28,20 @@ async function request(path: string, options: RequestInit = {}): Promise<Respons
   return res;
 }
 
-export async function createSession(userId: string, tenantId: string): Promise<{ id: string; userId: string; tenantId: string; createdAt: number }> {
-  const res = await request('/sessions', { method: 'POST', body: JSON.stringify({ userId, tenantId }) });
+export async function createSession(
+  userId: string,
+  tenantId: string,
+  options?: { clientId?: string; tokenType?: 'bearer' | 'dpop' },
+): Promise<{ id: string; userId: string; tenantId: string; createdAt: number }> {
+  const res = await request('/sessions', {
+    method: 'POST',
+    body: JSON.stringify({
+      userId,
+      tenantId,
+      ...(options?.clientId ? { clientId: options.clientId } : {}),
+      ...(options?.tokenType ? { tokenType: options.tokenType } : {}),
+    }),
+  });
   if (!res.ok) throw new Error(`createSession failed: ${res.status}`);
   return res.json() as unknown as { id: string; userId: string; tenantId: string; createdAt: number };
 }

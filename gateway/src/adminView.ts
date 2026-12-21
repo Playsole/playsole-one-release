@@ -2008,6 +2008,22 @@ export function adminDashboardPage(data: AdminDashboardData, opts: AdminDashboar
     }
   }
 
+  // Automatically attach CSRF token from playsole_csrf cookie to all POST forms
+  (function injectCsrfIntoAdminForms() {
+    var match = document.cookie.match(/(?:^|;\\s*)playsole_csrf=([^;]+)/);
+    var token = match ? decodeURIComponent(match[1]) : '';
+    if (!token) return;
+    document.querySelectorAll('form').forEach(function(f) {
+      if ((f.method || '').toUpperCase() === 'POST' && !f.querySelector('input[name="_csrf"]')) {
+        var inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = '_csrf';
+        inp.value = token;
+        f.appendChild(inp);
+      }
+    });
+  })();
+
   document.querySelectorAll('form[data-confirm]').forEach(function(form) {
     form.addEventListener('submit', function(e) {
       e.preventDefault();
@@ -2665,6 +2681,11 @@ export function adminAccessDeniedPage(title: string, message: string, userEmail?
               setTimeout(function() {
                 window.location.reload();
               }, 100);
+              return;
+            }
+
+            if (data.mfaRequired && data.redirect) {
+              window.location.href = data.redirect;
               return;
             }
 
