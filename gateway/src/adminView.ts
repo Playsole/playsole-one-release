@@ -1783,8 +1783,16 @@ export function adminDashboardPage(data: AdminDashboardData, opts: AdminDashboar
       </div>
 
       <div class="modal-form-group">
+        <label for="newClientType">Client Type</label>
+        <select id="newClientType" name="clientType" class="modal-input">
+          <option value="confidential" selected>Confidential (Web / Backend — Client Secret + PKCE)</option>
+          <option value="public">Public (Mobile / Native — PKCE S256 only, no secret)</option>
+        </select>
+      </div>
+
+      <div class="modal-form-group">
         <label for="newRedirectUris">Redirect URIs (comma-separated)</label>
-        <input type="text" id="newRedirectUris" name="redirectUris" class="modal-input" placeholder="https://app.example.com/callback, http://localhost:3000/callback" required>
+        <input type="text" id="newRedirectUris" name="redirectUris" class="modal-input" placeholder="https://app.example.com/callback, myapp://auth/callback, http://localhost:3000/callback" required>
       </div>
       <div class="modal-form-group">
         <label for="newScopes">Allowed Scopes (comma-separated)</label>

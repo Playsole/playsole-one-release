@@ -60,11 +60,14 @@ export async function deleteSession(id: string): Promise<void> {
 export async function createAuthCode(
   clientId: string, userId: string, tenantId: string, redirectUri: string,
   codeChallenge: string, codeChallengeMethod: string,
-  scope: string, ttlSec: number, state?: string,
+  scope: string, ttlSec: number, state?: string, nonce?: string,
 ): Promise<string> {
   const res = await request('/auth-codes', {
     method: 'POST',
-    body: JSON.stringify({ clientId, userId, tenantId, redirectUri, codeChallenge, codeChallengeMethod, scope, ttlSec, state }),
+    body: JSON.stringify({
+      clientId, userId, tenantId, redirectUri, codeChallenge, codeChallengeMethod, scope, ttlSec, state,
+      ...(nonce ? { nonce } : {}),
+    }),
   });
   if (!res.ok) throw new Error(`createAuthCode failed: ${res.status}`);
   const { code } = await res.json() as { code: string };

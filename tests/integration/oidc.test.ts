@@ -42,8 +42,8 @@ describe('OIDC Discovery', () => {
     expect(res.body.code_challenge_methods_supported).toContain('S256');
     expect(res.body.subject_types_supported).toContain('public');
     expect(res.body.id_token_signing_alg_values_supported).toContain('RS256');
-    expect(res.body.token_endpoint_auth_methods_supported).toEqual(['client_secret_basic', 'client_secret_post']);
-    expect(res.body.token_endpoint_auth_methods_supported).not.toContain('none');
+    expect(res.body.token_endpoint_auth_methods_supported).toEqual(['none', 'client_secret_basic', 'client_secret_post']);
+    expect(res.body.end_session_endpoint).toBe('http://localhost:8080/sso/logout');
   });
 });
 

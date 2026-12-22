@@ -2586,8 +2586,15 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
         <input type="text" id="newClientId" name="clientId" placeholder="e.g. my-awesome-app (optional, auto-generated)" pattern="[a-zA-Z0-9_-]+" title="Alphanumeric, hyphens, and underscores only">
       </div>
       <div class="island-input-group">
+        <label for="newClientType">Application Type</label>
+        <select id="newClientType" name="clientType" style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-size:13.5px;background:var(--surface-card);color:var(--text-primary);">
+          <option value="confidential" selected>Confidential (Web / Backend — uses Client Secret + PKCE)</option>
+          <option value="public">Public Native / Mobile App (iOS, Android, Expo, Flutter — PKCE S256 only, no secret)</option>
+        </select>
+      </div>
+      <div class="island-input-group">
         <label for="newRedirectUris">Authorized Redirect URIs (one per line or comma-separated)</label>
-        <textarea id="newRedirectUris" name="redirectUris" rows="3" placeholder="http://localhost:3000/callback&#10;https://myapp.com/api/auth/callback" required style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-family:monospace;font-size:13px;resize:vertical;"></textarea>
+        <textarea id="newRedirectUris" name="redirectUris" rows="3" placeholder="https://myapp.com/api/auth/callback&#10;myapp://auth/callback&#10;http://localhost:3000/callback" required style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-family:monospace;font-size:13px;resize:vertical;"></textarea>
       </div>
 
       ${data.isDeveloperAdmin ? `

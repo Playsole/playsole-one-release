@@ -132,11 +132,10 @@ describe('OAuth 2.0 & OIDC Acceptance Conformance Suite (12 Gates)', () => {
     });
   });
 
-  describe('P0 Gate 5: Confidential Client Authentication & Secret Enforcement', () => {
-    it('TC-CLIENT-001: Discovery advertises only client_secret_basic and client_secret_post (no none)', async () => {
+  describe('P0 Gate 5: Client Authentication & Secret Enforcement (Confidential + Public PKCE)', () => {
+    it('TC-CLIENT-001: Discovery advertises none (public PKCE), client_secret_basic, and client_secret_post', async () => {
       const res = await request(authApp).get('/.well-known/openid-configuration');
-      expect(res.body.token_endpoint_auth_methods_supported).toEqual(['client_secret_basic', 'client_secret_post']);
-      expect(res.body.token_endpoint_auth_methods_supported).not.toContain('none');
+      expect(res.body.token_endpoint_auth_methods_supported).toEqual(['none', 'client_secret_basic', 'client_secret_post']);
     });
 
     it('TC-CLIENT-002: Token exchange without client authentication fails closed', async () => {

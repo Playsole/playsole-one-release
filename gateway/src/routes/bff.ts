@@ -21,7 +21,7 @@ import { config } from '../config';
 import { sessionCookieName, sessionCookieOptions, deviceCookieName, ssoCookieDomain } from '../cookies';
 import { authRateLimit, apiRateLimit } from '../middleware/rateLimit';
 import { invalidateSessionCache, cacheSession } from '../middleware/session';
-import { validateReturnTo } from '../utils/returnTo';
+import { validateReturnTo, validateClientRedirectUri } from '../utils/returnTo';
 import { verifyCsrf, generateCsrfToken } from '../middleware/csrf';
 
 const logger = createLogger('gateway');
@@ -841,13 +841,25 @@ router.get('/authorize', authRateLimit, async (req, res) => {
 
   if (!req.userId) {
     if (prompt === 'none') {
+      const clientIdParam = req.query.client_id as string | undefined;
       const redirectUri = req.query.redirect_uri as string | undefined;
       const state = req.query.state as string | undefined;
-      if (redirectUri && (redirectUri.startsWith('http://') || redirectUri.startsWith('https://'))) {
-        const sep = redirectUri.includes('?') ? '&' : '?';
-        const stateParam = state ? `&state=${encodeURIComponent(state)}` : '';
-        res.redirect(302, `${redirectUri}${sep}error=login_required&error_description=${encodeURIComponent('No active Playsole session')}${stateParam}`);
-        return;
+      if (clientIdParam && redirectUri) {
+        try {
+          const { data: cRow } = await getSupabase()
+            .from('clients')
+            .select('redirect_uris')
+            .eq('client_id', clientIdParam)
+            .maybeSingle();
+          if (Array.isArray(cRow?.redirect_uris) && cRow.redirect_uris.includes(redirectUri)) {
+            const sep = redirectUri.includes('?') ? '&' : '?';
+            const stateParam = state ? `&state=${encodeURIComponent(state)}` : '';
+            res.redirect(302, `${redirectUri}${sep}error=login_required&error_description=${encodeURIComponent('No active Playsole session')}${stateParam}`);
+            return;
+          }
+        } catch {
+          // Fall through to JSON error
+        }
       }
       res.status(400).json({ error: 'login_required', error_description: 'No active Playsole session' });
       return;
@@ -903,11 +915,22 @@ router.get('/authorize', authRateLimit, async (req, res) => {
         if (prompt === 'none') {
           const redirectUri = req.query.redirect_uri as string | undefined;
           const state = req.query.state as string | undefined;
-          if (redirectUri && (redirectUri.startsWith('http://') || redirectUri.startsWith('https://'))) {
-            const sep = redirectUri.includes('?') ? '&' : '?';
-            const stateParam = state ? `&state=${encodeURIComponent(state)}` : '';
-            res.redirect(302, `${redirectUri}${sep}error=consent_required&error_description=${encodeURIComponent('Consent is required')}${stateParam}`);
-            return;
+          if (redirectUri) {
+            try {
+              const { data: cRow } = await getSupabase()
+                .from('clients')
+                .select('redirect_uris')
+                .eq('client_id', clientId)
+                .maybeSingle();
+              if (Array.isArray(cRow?.redirect_uris) && cRow.redirect_uris.includes(redirectUri)) {
+                const sep = redirectUri.includes('?') ? '&' : '?';
+                const stateParam = state ? `&state=${encodeURIComponent(state)}` : '';
+                res.redirect(302, `${redirectUri}${sep}error=consent_required&error_description=${encodeURIComponent('Consent is required')}${stateParam}`);
+                return;
+              }
+            } catch {
+              // Fall through to JSON error
+            }
           }
           res.status(400).json({ error: 'consent_required', error_description: 'Consent is required' });
           return;
@@ -1849,8 +1872,12 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
     const appName = (req.body.appName || '').trim();
     let clientId = (req.body.clientId || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
     const redirectUrisRaw = req.body.redirectUris || '';
-    // Secret is required for all applications registered in Playsole One (Confidential Clients)
-    const isPublic = false;
+    // Support both Confidential (Web/Backend with secret) and Public (Mobile/Native with mandatory PKCE S256)
+    const isPublic =
+      req.body.clientType === 'public' ||
+      req.body.publicClient === 'on' ||
+      req.body.publicClient === 'true' ||
+      req.body.publicClient === true;
     const wantsFirstParty = Boolean(req.body.firstParty === 'on' || req.body.firstParty === 'true' || req.body.firstParty === true);
 
     if (!appName) {
@@ -1872,17 +1899,9 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
     }
 
     for (const uri of redirectUris) {
-      try {
-        const parsed = new URL(uri);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          throw new Error();
-        }
-        if (parsed.protocol === 'http:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
-          res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(`Insecure redirect URI ${uri}. Production URIs must use HTTPS.`));
-          return;
-        }
-      } catch {
-        res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(`Invalid redirect URI: ${uri}`));
+      const check = validateClientRedirectUri(uri);
+      if (!check.ok) {
+        res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(check.reason));
         return;
       }
     }
@@ -2012,6 +2031,7 @@ router.post(
   ['/developer/apps/:id/update', '/developer/apps/:id/redirect-uris'],
   express.urlencoded({ extended: false }),
   express.json(),
+  verifyCsrf,
   async (req: Request, res: Response) => {
     if (!req.userId) {
       res.redirect(302, '/login?return_to=' + encodeURIComponent('/dashboard?tab=developer'));
@@ -2038,27 +2058,11 @@ router.post(
       }
 
       for (const uri of redirectUris) {
-        try {
-          const parsed = new URL(uri);
-          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-            throw new Error();
-          }
-          if (
-            parsed.protocol === 'http:' &&
-            parsed.hostname !== 'localhost' &&
-            parsed.hostname !== '127.0.0.1'
-          ) {
-            res.redirect(
-              302,
-              '/dashboard?tab=developer&error=' +
-                encodeURIComponent(`Insecure redirect URI ${uri}. Production URIs must use HTTPS.`)
-            );
-            return;
-          }
-        } catch {
+        const check = validateClientRedirectUri(uri);
+        if (!check.ok) {
           res.redirect(
             302,
-            '/dashboard?tab=developer&error=' + encodeURIComponent(`Invalid redirect URI: ${uri}`)
+            '/dashboard?tab=developer&error=' + encodeURIComponent(check.reason)
           );
           return;
         }

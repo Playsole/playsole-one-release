@@ -5,7 +5,7 @@ import { renderAccountChooserView, AccountChooserUser } from '../accountChooserV
 import { sessionCookieName, sessionCookieOptions, deviceCookieName, ssoCookieDomain } from '../cookies';
 import { createSession, deleteSession } from '../bffClient';
 import { invalidateSessionCache, cacheSession } from '../middleware/session';
-import { validateReturnTo } from '../utils/returnTo';
+import { validateReturnTo, validateClientRedirectUri } from '../utils/returnTo';
 import { verifyCsrf } from '../middleware/csrf';
 
 const logger = createLogger('gateway:sso');
@@ -237,6 +237,9 @@ router.all('/logout', async (req: Request, res: Response) => {
     req.cookies?.['playsole_session'];
 
   const returnTo = validateReturnTo((req.query.return_to || req.body?.return_to) as string | undefined, '/login');
+  const postLogoutRedirectUri = ((req.query.post_logout_redirect_uri || req.body?.post_logout_redirect_uri) as string | undefined)?.trim();
+  const clientId = ((req.query.client_id || req.body?.client_id) as string | undefined)?.trim();
+  const state = ((req.query.state || req.body?.state) as string | undefined)?.trim();
 
   if (sessionId) {
     try {
@@ -266,6 +269,28 @@ router.all('/logout', async (req: Request, res: Response) => {
       res.clearCookie(cookieName, { path: '/', domain });
       res.clearCookie('playsole_session', { path: '/', domain });
       res.clearCookie('__Secure-playsole_session', { path: '/', domain });
+    }
+  }
+
+  // OIDC RP-Initiated Logout: only allow post_logout_redirect_uri when it is an
+  // exact match against a registered redirect_uri for the given client_id.
+  if (postLogoutRedirectUri && clientId && validateClientRedirectUri(postLogoutRedirectUri).ok) {
+    try {
+      const { data: clientRow } = await getSupabase()
+        .from('clients')
+        .select('redirect_uris')
+        .eq('client_id', clientId)
+        .maybeSingle();
+      if (Array.isArray(clientRow?.redirect_uris) && clientRow.redirect_uris.includes(postLogoutRedirectUri)) {
+        const sep = postLogoutRedirectUri.includes('?') ? '&' : '?';
+        const target = state
+          ? `${postLogoutRedirectUri}${sep}state=${encodeURIComponent(state)}`
+          : postLogoutRedirectUri;
+        res.redirect(302, target);
+        return;
+      }
+    } catch {
+      // Fail closed to same-origin fallback
     }
   }
 

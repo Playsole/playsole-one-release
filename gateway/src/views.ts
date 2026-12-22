@@ -1172,7 +1172,7 @@ ${renderSeoHead(landingSeo)}
             </div>
             <div class="bento-content">
               <h3>Cryptographic Session Security</h3>
-              <p>Opaque, cryptographically signed HttpOnly SameSite session cookies. Sensitive access and refresh tokens stay secure on the backend gateway.</p>
+              <p>Opaque, server-backed HttpOnly Secure SameSite session cookies. Sensitive access and refresh tokens stay strictly server-side.</p>
             </div>
           </div>
           <div class="bento-spec">
@@ -6179,7 +6179,7 @@ function _legacyDevelopersPage(userId?: string): string {
       <p>Playsole One implements OpenID Connect (OIDC) on top of OAuth 2.0. To integrate, register your application and follow the authorization code flow with PKCE.</p>
 
       <span class="code-label">1. Register your application</span>
-      <p>Contact the Playsole team to register your app and receive a <code>client_id</code>. Public clients use PKCE — no client secret required.</p>
+      <p>Register your app in the <a href="/dashboard?tab=developer">Developer Dashboard</a> to receive a <code>client_id</code> (and <code>client_secret</code> for confidential web/backend apps; public native/mobile apps use S256 PKCE with no secret).</p>
 
       <span class="code-label">2. Redirect to authorize</span>
       <pre><code>https://one.playsole.xyz/authorize?
@@ -6284,7 +6284,7 @@ code_verifier=YOUR_CODE_VERIFIER</code></pre>
       </table>
 
       <h2 id="pkce">PKCE setup</h2>
-      <p>Playsole One requires PKCE for all public clients. This prevents authorization code interception attacks.</p>
+      <p>Playsole One requires S256 PKCE for all clients (both confidential and public). This prevents authorization code interception attacks.</p>
 
       <span class="code-label">Node.js</span>
       <pre><code>const crypto = require('crypto');

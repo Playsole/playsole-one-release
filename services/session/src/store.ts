@@ -237,13 +237,14 @@ export interface StoredAuthCode {
   codeChallengeMethod: string;
   scope: string;
   state?: string;
+  nonce?: string;
   expiresAt: number;
 }
 
 export async function createAuthCode(
   clientId: string, userId: string, tenantId: string, redirectUri: string,
   codeChallenge: string, codeChallengeMethod: string,
-  scope: string, ttlSec: number, state?: string,
+  scope: string, ttlSec: number, state?: string, nonce?: string,
 ): Promise<string> {
   const code = randomUUID();
   const expiresAt = new Date(Date.now() + ttlSec * 1000).toISOString();
@@ -254,6 +255,9 @@ export async function createAuthCode(
     expires_at: expiresAt,
   });
   if (error) throw new Error(`Failed to create auth code: ${error.message}`);
+  if (nonce) {
+    await getStateStore().setJsonWithTtl(`auth-nonce:${code}`, { nonce }, ttlSec * 1000).catch(() => {});
+  }
   return code;
 }
 
@@ -267,11 +271,23 @@ export async function consumeAuthCode(code: string): Promise<StoredAuthCode | nu
     .select()
     .maybeSingle();
   if (!data) return null;
+  let nonce: string | undefined;
+  try {
+    const stateStore = getStateStore();
+    const stored = await stateStore.getJson<{ nonce?: string }>(`auth-nonce:${code}`);
+    if (stored?.nonce) {
+      nonce = stored.nonce;
+      runInBackground(stateStore.del(`auth-nonce:${code}`));
+    }
+  } catch {
+    // Non-blocking
+  }
   return {
     code: data.code, clientId: data.client_id, userId: data.user_id, tenantId: data.tenant_id,
     redirectUri: data.redirect_uri, codeChallenge: data.code_challenge,
     codeChallengeMethod: data.code_method, scope: (data.scopes ?? []).join(' '),
     state: data.state ?? undefined,
+    ...(nonce ? { nonce } : {}),
     expiresAt: new Date(data.expires_at).getTime(),
   };
 }

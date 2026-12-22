@@ -38,9 +38,9 @@ Playsole One is a unified identity platform using an **OAuth 2.0 + OpenID Connec
 
 ### 2.1 Auth Service (OIDC Provider)
 - Handles authorization endpoint, token endpoint, JWKS endpoint, userinfo endpoint, end-session endpoint.
-- Supports **Authorization Code Flow + PKCE** (S256) for all clients.
-- Passwordless primary flow (email magic link or one-time code), with TOTP/WebAuthn MFA as secondary factors.
-- Issues **opaque access tokens** (introspected by the gateway) + **JWT ID tokens** for identity claims.
+- Supports **Authorization Code Flow + PKCE** (S256) for both confidential (web/backend) and public (mobile/native) clients.
+- Supports email/password, passwordless magic links, email OTP, and TOTP / WebAuthn Passkeys MFA.
+- Issues **RS256-signed JWT access tokens** and **JWT ID tokens** (verified via `/.well-known/jwks.json`).
 - **Refresh Token Rotation** — issues a new refresh token on each use; revokes the previous one.
 - **DPoP** (sender-constrained tokens) for high-security sessions.
 
@@ -55,7 +55,7 @@ Playsole One is a unified identity platform using an **OAuth 2.0 + OpenID Connec
 - Stores consent decisions per user + client pair, with expiry and versioning.
 
 ### 2.4 Session Service
-- Manages server-side session store (Redis).
+- Manages server-side sessions, authorization codes, and refresh tokens in PostgreSQL (Supabase), with Upstash Redis for distributed state/reuse detection and a 60s gateway in-memory cache.
 - On login: creates session → stores tokens server-side → issues opaque session cookie to browser.
 - On API call via BFF: BFF reads session from cookie, retrieves access token, proxies request to target service.
 - Handles session refresh, revocation, and concurrent session limits.

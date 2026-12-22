@@ -20,14 +20,15 @@ Your App (SPA / Backend)
 
 ## 1. Register Your Application
 
-Before integrating, your application must be registered as an OIDC client. Contact the Playsole One team to obtain:
+Register your application in the **Developer Dashboard** (`/dashboard?tab=developer`) or via Admin Studio to obtain:
 
 | Field | Example | Description |
 |-------|---------|-------------|
 | `client_id` | `playsole-game` | Unique identifier for your app |
-| `redirect_uris` | `["https://myapp.playsole.xyz/auth/callback"]` | Allowed callback URLs (exact match) |
+| `client_type` | `confidential` or `public` | Confidential (Web/Backend with `client_secret`) or Public (Mobile/Native, PKCE S256 only) |
+| `redirect_uris` | `["https://myapp.playsole.xyz/auth/callback", "myapp://auth/callback"]` | Allowed callback URLs (exact match; HTTPS, loopback HTTP, or safe custom mobile schemes) |
 | `grant_types` | `["authorization_code", "refresh_token"]` | OAuth grant types |
-| `scopes` | `["openid", "profile", "email"]` | Requested scopes |
+| `scopes` | `["openid", "profile", "email", "offline_access"]` | Requested scopes |
 
 For local development, use the dev client:
 
@@ -62,6 +63,7 @@ GET {PLAYSOLE_ONE_ISSUER}/authorize?response_type=code
 | `code_challenge_method` | yes | Must be `S256` |
 | `scope` | yes | Space-separated scopes (`openid` is required) |
 | `state` | recommended | Opaque value for CSRF protection; echoed back in the redirect |
+| `nonce` | optional | Opaque value echoed in the RS256 `id_token` for replay protection (required by mobile OIDC SDKs like AppAuth) |
 
 ### PKCE Code Verifier & Challenge
 
@@ -193,7 +195,9 @@ Authorization: Bearer {access_token}
 
 ## 8. Logout
 
-The Playsole One BFF session is managed via a browser cookie. To sign the user out, navigate the browser to `{PLAYSOLE_ONE_ISSUER}/logout` (both `GET` and `POST` are accepted). The session is destroyed and the user is redirected to the login page.
+The Playsole One BFF session is managed via a browser cookie. To sign the user out:
+- **Standard sign-out:** Navigate the browser to `{PLAYSOLE_ONE_ISSUER}/logout` (or `/sso/logout`, both `GET` and `POST` accepted). The server-side session is destroyed, cookies are cleared, and the user is redirected to `/login`.
+- **OIDC RP-Initiated Logout (Web & Mobile):** Navigate to `{PLAYSOLE_ONE_ISSUER}/sso/logout?client_id={your_client_id}&post_logout_redirect_uri={registered_uri}&state={optional_state}`. Playsole One redirects back to `post_logout_redirect_uri` only when it is an exact match for a URI registered on `client_id`.
 
 Users can also sign out from the footer of any Playsole One page ("Sign out" link).
 
@@ -212,7 +216,7 @@ Server-side (Playsole One) env vars that affect OIDC behavior:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `OIDC_ISSUER` | The `iss` claim emitted in tokens. Set to your public gateway origin so it matches how clients reach you | `http://localhost:3001` |
+| `OIDC_ISSUER` | The `iss` claim emitted in tokens. Defaults to `http://localhost:8080` in dev and `https://one.playsole.xyz` in production/Workers | `http://localhost:8080` |
 | `INLINE_TOKEN_RESPONSE` | In dev, echo email/magic-link/phone tokens back in the UI instead of sending them | `true` |
 
 ---

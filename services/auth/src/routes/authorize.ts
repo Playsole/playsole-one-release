@@ -18,6 +18,7 @@ const authorizeQuerySchema = z.object({
   code_challenge_method: z.literal('S256'),
   scope: z.string().optional(),
   state: z.string().optional(),
+  nonce: z.string().min(1).max(512).optional(),
 });
 
 router.get('/authorize', requireInternalSecret, async (req, res) => {
@@ -28,7 +29,7 @@ router.get('/authorize', requireInternalSecret, async (req, res) => {
       return;
     }
 
-    const { client_id, redirect_uri, code_challenge, code_challenge_method, scope, state } = parsed.data;
+    const { client_id, redirect_uri, code_challenge, code_challenge_method, scope, state, nonce } = parsed.data;
 
     const client = await getClient(client_id);
     if (!client) {
@@ -56,7 +57,7 @@ router.get('/authorize', requireInternalSecret, async (req, res) => {
     const code = await createAuthCode(
       client_id, userId, tenantId, redirect_uri,
       code_challenge, code_challenge_method, scope ?? 'openid',
-      config.authCodeTtlSec, state,
+      config.authCodeTtlSec, state, nonce,
     );
     const location = new URL(redirect_uri);
     location.searchParams.set('code', code);

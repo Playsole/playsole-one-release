@@ -144,8 +144,9 @@ router.post('/token', async (req, res) => {
         return;
       }
 
-      if (authCode.codeChallenge) {
-        if (!parsed.data.code_verifier || !verifyPkce(parsed.data.code_verifier, authCode.codeChallenge as string)) {
+      // Mandatory PKCE S256 verification (fail closed for public mobile/native clients)
+      if (authCode.codeChallenge || client.publicClient) {
+        if (!authCode.codeChallenge || !parsed.data.code_verifier || !verifyPkce(parsed.data.code_verifier, authCode.codeChallenge as string)) {
           res.status(400).json({ error: 'invalid_grant', error_description: 'PKCE verification failed.' });
           return;
         }
@@ -211,6 +212,7 @@ router.post('/token', async (req, res) => {
         iss: issuer,
         aud: authCode.clientId,
       };
+      if (authCode.nonce) idTokenPayload.nonce = authCode.nonce as string;
       if (userRow?.display_name) idTokenPayload.name = userRow.display_name.trim();
       if (userRow?.primary_email) idTokenPayload.email = userRow.primary_email;
       if (userRow?.email_verified !== undefined) idTokenPayload.email_verified = userRow.email_verified;
@@ -274,6 +276,12 @@ router.post('/token', async (req, res) => {
       const session = await getSession(oldEntry.sessionId as string);
       if (!session || session.revokedAt) {
         res.status(400).json({ error: 'invalid_grant', error_description: 'Session not found or revoked.' });
+        return;
+      }
+
+      // Bind refresh tokens strictly to the client that minted the session
+      if ((session as any).clientId && (session as any).clientId !== parsed.data.client_id) {
+        res.status(400).json({ error: 'invalid_grant', error_description: 'Refresh token was not issued to this client.' });
         return;
       }
 

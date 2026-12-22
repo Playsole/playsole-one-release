@@ -7,6 +7,7 @@ import { loginUser, createSession, revokeSessionsByUser, getMfaStatus } from '..
 import { sessionCookieName, sessionCookieOptions } from '../cookies';
 import { authRateLimit } from '../middleware/rateLimit';
 import { verifyCsrf } from '../middleware/csrf';
+import { validateClientRedirectUri } from '../utils/returnTo';
 
 const logger = createLogger('gateway:admin');
 const router = Router();
@@ -429,12 +430,25 @@ router.post('/clients', requireAdminAuth, express.urlencoded({ extended: false }
       return;
     }
 
-    // Secret is required for all clients registered in Playsole One (Confidential Clients)
-    const isPublic = false;
+    // Support both Confidential (Web/Backend with secret) and Public (Mobile/Native with mandatory PKCE S256)
+    const isPublic = clientType === 'public';
     const parsedUris = (redirectUris || '')
-      .split(',')
+      .split(/[\r\n,]+/)
       .map((u: string) => u.trim())
       .filter(Boolean);
+
+    if (parsedUris.length === 0) {
+      res.redirect(302, '/admin?tab=clients&error=' + encodeURIComponent('At least one Redirect URI is required.'));
+      return;
+    }
+
+    for (const uri of parsedUris) {
+      const check = validateClientRedirectUri(uri);
+      if (!check.ok) {
+        res.redirect(302, '/admin?tab=clients&error=' + encodeURIComponent(check.reason));
+        return;
+      }
+    }
 
     const parsedScopes = (scopes || 'openid,profile,email')
       .split(',')

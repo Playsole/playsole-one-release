@@ -1747,7 +1747,8 @@ async function initiatePlaysoleLogin() {
   authUrl.searchParams.set('state', state);
   authUrl.searchParams.set('nonce', nonce);
 
-  // Note: Playsole One is confidential-client-only; exchange code on your backend BFF with client_secret
+  // Confidential web apps exchange the code on a backend BFF with client_secret;
+  // public native/mobile apps exchange directly using PKCE S256 (no client_secret).
   window.location.href = authUrl.toString();
 }</code></pre>
           </div>

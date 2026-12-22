@@ -15,6 +15,7 @@ router.post('/auth-codes', async (req, res) => {
     scope: z.string(),
     ttlSec: z.number().positive(),
     state: z.string().optional(),
+    nonce: z.string().min(1).max(512).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -24,7 +25,7 @@ router.post('/auth-codes', async (req, res) => {
   const code = await createAuthCode(
     parsed.data.clientId, parsed.data.userId, parsed.data.tenantId, parsed.data.redirectUri,
     parsed.data.codeChallenge, parsed.data.codeChallengeMethod,
-    parsed.data.scope, parsed.data.ttlSec, parsed.data.state,
+    parsed.data.scope, parsed.data.ttlSec, parsed.data.state, parsed.data.nonce,
   );
   res.status(201).json({ code });
 });
