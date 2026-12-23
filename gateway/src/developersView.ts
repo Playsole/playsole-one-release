@@ -1388,17 +1388,19 @@ ${renderSeoHead(developersSeo)}
   "issuer": "https://one.playsole.xyz",
   "authorization_endpoint": "https://one.playsole.xyz/authorize",
   "token_endpoint": "https://one.playsole.xyz/token",
-  "userinfo_endpoint": "https://one.playsole.xyz/userinfo",
   "revocation_endpoint": "https://one.playsole.xyz/revoke",
+  "userinfo_endpoint": "https://one.playsole.xyz/userinfo",
+  "end_session_endpoint": "https://one.playsole.xyz/sso/logout",
   "jwks_uri": "https://one.playsole.xyz/.well-known/jwks.json",
   "response_types_supported": ["code"],
-  "subject_types_supported": ["public"],
-  "id_token_signing_alg_values_supported": ["RS256"],
-  "code_challenge_methods_supported": ["S256"],
-  "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
-  "dpop_signing_alg_values_supported": ["ES256", "RS256"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
-  "claims_supported": ["sub", "name", "email", "locale", "cnf"]
+  "code_challenge_methods_supported": ["S256"],
+  "token_endpoint_auth_methods_supported": ["none", "client_secret_basic", "client_secret_post"],
+  "scopes_supported": ["openid", "profile", "email", "offline_access"],
+  "dpop_signing_alg_values_supported": ["ES256", "RS256"],
+  "claims_supported": ["sub", "name", "email", "picture", "email_verified", "locale", "nonce", "cnf"],
+  "id_token_signing_alg_values_supported": ["RS256"],
+  "subject_types_supported": ["public"]
 }</code></pre>
           </div>
         </div>
@@ -1420,16 +1422,16 @@ ${renderSeoHead(developersSeo)}
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 16px;">
               <div style="font-size: 11.5px; font-weight: 700; color: var(--accent-cyan); text-transform: uppercase; margin-bottom: 8px;">Step 2: Add Callback Redirect URIs</div>
-              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">Add the exact callback URL where Playsole One will return users with an authorization code (e.g., <code>http://localhost:5002/callback</code> or <code>https://yourapp.com/auth/callback</code>).</p>
+              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">Add the exact callback URL(s) where Playsole One will return users with an authorization code (e.g., <code>https://yourapp.com/auth/callback</code>, <code>myapp://auth/callback</code> for mobile apps, or <code>http://localhost:3000/callback</code> for local dev).</p>
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 16px;">
-              <div style="font-size: 11.5px; font-weight: 700; color: var(--accent-cyan); text-transform: uppercase; margin-bottom: 8px;">Step 3: Save Client ID &amp; Client Secret</div>
-              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">You will receive a public <code>client_id</code> and a confidential <code>client_secret</code> (e.g., <code>pso_...</code>). <strong>The client secret is strictly mandatory</strong> for code exchange at <code>POST /token</code> and must only be stored securely on your backend server.</p>
+              <div style="font-size: 11.5px; font-weight: 700; color: var(--accent-cyan); text-transform: uppercase; margin-bottom: 8px;">Step 3: Save Credentials (Confidential or Public PKCE)</div>
+              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">Confidential web/backend apps receive a <code>client_id</code> and one-time <code>client_secret</code> (<code>pso_...</code>) that must stay server-side. Public native/mobile apps (iOS, Android, Expo, Flutter) authenticate with <strong>mandatory S256 PKCE</strong> and no client secret.</p>
             </div>
           </div>
 
           <div style="background: rgba(10, 132, 255, 0.08); border: 1px solid rgba(10, 132, 255, 0.22); border-radius: var(--radius-sm); padding: 14px 16px; font-size: 13.5px; color: var(--text-secondary); line-height: 1.55;">
-            <strong style="color: var(--text-primary);">🔒 Security Requirement:</strong> Every project (both web servers and mobile/SPA backends) must authenticate with their <code>client_secret</code> when exchanging authorization codes or refreshing tokens at <code>POST /token</code>. Never expose your <code>client_secret</code> in frontend client-side bundles.
+            <strong style="color: var(--text-primary);">🔒 Security Requirement:</strong> S256 PKCE is mandatory for all clients. Confidential web/backend apps must authenticate with their <code>client_secret</code> on the server and never expose it in frontend bundles; native mobile apps must be registered as <strong>Public (PKCE)</strong> clients (RFC 8252) with no embedded secret.
           </div>
         </div>
 
@@ -2038,12 +2040,12 @@ function verifyWebhook(rawBody, signatureHeader, secret) {
                 <tr>
                   <td><span class="badge-pill badge-rose">invalid_grant</span></td>
                   <td><code>400 Bad Request</code></td>
-                  <td>Authorization code expired (60s lifetime), already used, or PKCE verifier mismatch.</td>
+                  <td>Authorization code expired (10m default lifetime), already used, or PKCE verifier mismatch.</td>
                   <td>Exchange authorization code immediately upon receipt and verify SHA-256 challenge.</td>
                 </tr>
                 <tr>
                   <td><span class="badge-pill badge-amber">invalid_dpop_proof</span></td>
-                  <td><code>401 Unauthorized</code></td>
+                  <td><code>400 Bad Request</code></td>
                   <td>DPoP signature expired, invalid HTTP method binding, or invalid jwk thumbprint.</td>
                   <td>Generate a fresh DPoP proof with matching HTTP method, URL, and valid system clock.</td>
                 </tr>
