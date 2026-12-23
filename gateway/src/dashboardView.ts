@@ -1133,6 +1133,140 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
     justify-content: flex-end;
   }
 
+  /* Right-Side Flyout Drawer (Register Application) */
+  .island-modal-backdrop.flyout-backdrop {
+    display: flex;
+    justify-content: flex-end;
+    align-items: stretch;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.25s ease, visibility 0.25s ease;
+  }
+
+  .island-modal-backdrop.flyout-backdrop.open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .island-modal-card.flyout-panel {
+    width: 100%;
+    max-width: 480px;
+    height: 100vh;
+    height: 100dvh;
+    border-radius: 20px 0 0 20px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.22);
+    transform: translateX(100%);
+    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .island-modal-backdrop.flyout-backdrop.open .island-modal-card.flyout-panel {
+    transform: translateX(0);
+  }
+
+  .flyout-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 24px 28px 18px;
+    border-bottom: 1px solid var(--border-glass);
+    flex-shrink: 0;
+  }
+
+  .flyout-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 28px;
+  }
+
+  .flyout-footer {
+    padding: 18px 28px;
+    border-top: 1px solid var(--border-glass);
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
+  /* Developer Secret Reveal & First-Party Notice (Light + Dark Mode) */
+  .dev-secret-card {
+    border: 2px solid #3b82f6;
+    background: #eff6ff;
+    margin-bottom: 24px;
+  }
+  .dev-secret-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: #dbeafe;
+    color: #1d4ed8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .dev-secret-title { font-size: 16px; font-weight: 700; color: #1e3a8a; margin-bottom: 4px; }
+  .dev-secret-desc { font-size: 13px; color: #1e40af; margin-bottom: 16px; }
+  .dev-secret-label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #2563eb; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .dev-secret-box {
+    display: flex;
+    align-items: center;
+    background: #ffffff;
+    border: 1px solid #bfdbfe;
+    border-radius: 10px;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .dev-secret-code { flex: 1; font-family: monospace; font-size: 13px; color: #0f172a; font-weight: 600; word-break: break-all; user-select: all; }
+  .dev-first-party-box {
+    background: #fefce8;
+    border: 1px solid #fef08a;
+    border-radius: 12px;
+    padding: 14px;
+    margin-bottom: 8px;
+  }
+  .dev-first-party-label { display: flex; align-items: center; gap: 10px; cursor: pointer; margin: 0; font-weight: 700; color: #854d0e; }
+  .dev-first-party-desc { margin: 6px 0 0 28px; font-size: 12px; color: #a16207; line-height: 1.4; }
+
+  html.dark .dev-secret-card, [data-theme="dark"] .dev-secret-card {
+    background: rgba(37, 99, 235, 0.12) !important;
+    border-color: rgba(59, 130, 246, 0.45) !important;
+  }
+  html.dark .dev-secret-icon, [data-theme="dark"] .dev-secret-icon {
+    background: rgba(59, 130, 246, 0.2) !important;
+    color: #93c5fd !important;
+  }
+  html.dark .dev-secret-title, [data-theme="dark"] .dev-secret-title { color: #eff6ff !important; }
+  html.dark .dev-secret-desc, [data-theme="dark"] .dev-secret-desc { color: #bfdbfe !important; }
+  html.dark .dev-secret-label, [data-theme="dark"] .dev-secret-label { color: #93c5fd !important; }
+  html.dark .dev-secret-box, [data-theme="dark"] .dev-secret-box {
+    background: #040405 !important;
+    border-color: rgba(59, 130, 246, 0.3) !important;
+  }
+  html.dark .dev-secret-code, [data-theme="dark"] .dev-secret-code { color: #f8fafc !important; }
+  html.dark .dev-first-party-box, [data-theme="dark"] .dev-first-party-box {
+    background: rgba(245, 158, 11, 0.12) !important;
+    border-color: rgba(245, 158, 11, 0.35) !important;
+  }
+  html.dark .dev-first-party-label, [data-theme="dark"] .dev-first-party-label { color: #fde68a !important; }
+  html.dark .dev-first-party-desc, [data-theme="dark"] .dev-first-party-desc { color: #fcd34d !important; }
+
+  @media (max-width: 640px) {
+    .island-modal-card.flyout-panel {
+      max-width: 100vw;
+      border-radius: 0;
+    }
+    .flyout-header, .flyout-body, .flyout-footer {
+      padding-left: 20px;
+      padding-right: 20px;
+    }
+  }
+
   /* Crop Modal View */
   .crop-canvas-box {
     position: relative;
@@ -2381,30 +2515,30 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
   <!-- DEVELOPER APPS TAB -->
   <section class="tab-panel ${initialTab === 'developer' ? 'active' : ''}" id="tab-developer">
     ${opts.developerSecretFlash ? `
-    <div class="studio-card" style="border: 2px solid #3b82f6; background: #eff6ff; margin-bottom: 24px;">
+    <div class="studio-card dev-secret-card">
       <div style="display:flex;align-items:flex-start;gap:16px;">
-        <div style="width:40px;height:40px;border-radius:12px;background:#dbeafe;color:#1d4ed8;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+        <div class="dev-secret-icon">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </div>
         <div style="flex:1;">
-          <h3 style="font-size:16px;font-weight:700;color:#1e3a8a;margin-bottom:4px;">Application Credentials Generated: ${escapeHtml(opts.developerSecretFlash.appName)}</h3>
-          <p style="font-size:13px;color:#1e40af;margin-bottom:16px;">
+          <h3 class="dev-secret-title">Application Credentials Generated: ${escapeHtml(opts.developerSecretFlash.appName)}</h3>
+          <p class="dev-secret-desc">
             <strong>Important:</strong> Copy your Client Secret now. For your security, this secret will <strong>never be shown again</strong>.
           </p>
 
           <div style="display:grid;grid-template-columns:1fr;gap:12px;max-width:680px;">
             <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#3b82f6;letter-spacing:0.04em;margin-bottom:4px;">Client ID</div>
-              <div style="display:flex;align-items:center;background:#ffffff;border:1px solid #bfdbfe;border-radius:10px;padding:8px 12px;gap:8px;">
-                <code style="flex:1;font-family:monospace;font-size:13px;color:#1e293b;user-select:all;">${escapeHtml(opts.developerSecretFlash.clientId)}</code>
+              <div class="dev-secret-label">Client ID</div>
+              <div class="dev-secret-box">
+                <code class="dev-secret-code">${escapeHtml(opts.developerSecretFlash.clientId)}</code>
                 <button type="button" class="btn-island-ghost btn-sm" onclick="copyTextToClipboard('${escapeHtml(opts.developerSecretFlash.clientId)}', 'Client ID copied!')">Copy</button>
               </div>
             </div>
 
             <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#3b82f6;letter-spacing:0.04em;margin-bottom:4px;">Client Secret</div>
-              <div style="display:flex;align-items:center;background:#ffffff;border:1px solid #bfdbfe;border-radius:10px;padding:8px 12px;gap:8px;">
-                <code style="flex:1;font-family:monospace;font-size:13px;color:#0f172a;font-weight:600;word-break:break-all;user-select:all;">${escapeHtml(opts.developerSecretFlash.secret)}</code>
+              <div class="dev-secret-label">Client Secret</div>
+              <div class="dev-secret-box">
+                <code class="dev-secret-code">${escapeHtml(opts.developerSecretFlash.secret)}</code>
                 <button type="button" class="btn-island-primary btn-sm" onclick="copyTextToClipboard('${escapeHtml(opts.developerSecretFlash.secret)}', 'Client Secret copied!')">Copy Secret</button>
               </div>
             </div>
@@ -2566,50 +2700,52 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
   </div>
 </div>
 
-<!-- Register Application Modal -->
-<div class="island-modal-backdrop" id="registerAppModal" onclick="if(event.target===this)closeRegisterAppModal()">
-  <div class="island-modal-card" style="max-width:520px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-      <h3 style="margin:0;font-size:18px;">Register OAuth Application</h3>
+<!-- Register Application Right-Side Flyout -->
+<div class="island-modal-backdrop flyout-backdrop" id="registerAppModal" role="dialog" aria-modal="true" aria-labelledby="registerAppFlyoutTitle" onclick="if(event.target===this)closeRegisterAppModal()">
+  <div class="island-modal-card flyout-panel">
+    <div class="flyout-header">
+      <h3 id="registerAppFlyoutTitle" style="margin:0;font-size:18px;">Register OAuth Application</h3>
       <button type="button" class="banner-close-btn" onclick="closeRegisterAppModal()" aria-label="Close">&times;</button>
     </div>
-    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:20px;">
-      Create credentials for your project to authenticate users via standard OpenID Connect & OAuth 2.0 PKCE.
-    </p>
-    <form method="POST" action="/developer/apps" id="registerAppForm">
-      <div class="island-input-group">
-        <label for="newAppName">Application Name</label>
-        <input type="text" id="newAppName" name="appName" placeholder="e.g. My Awesome App" required maxlength="100">
-      </div>
-      <div class="island-input-group">
-        <label for="newClientId">Client Identifier (Slug)</label>
-        <input type="text" id="newClientId" name="clientId" placeholder="e.g. my-awesome-app (optional, auto-generated)" pattern="[a-zA-Z0-9_-]+" title="Alphanumeric, hyphens, and underscores only">
-      </div>
-      <div class="island-input-group">
-        <label for="newClientType">Application Type</label>
-        <select id="newClientType" name="clientType" style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-size:13.5px;background:var(--surface-card);color:var(--text-primary);">
-          <option value="confidential" selected>Confidential (Web / Backend — uses Client Secret + PKCE)</option>
-          <option value="public">Public Native / Mobile App (iOS, Android, Expo, Flutter — PKCE S256 only, no secret)</option>
-        </select>
-      </div>
-      <div class="island-input-group">
-        <label for="newRedirectUris">Authorized Redirect URIs (one per line or comma-separated)</label>
-        <textarea id="newRedirectUris" name="redirectUris" rows="3" placeholder="https://myapp.com/api/auth/callback&#10;myapp://auth/callback&#10;http://localhost:3000/callback" required style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-family:monospace;font-size:13px;resize:vertical;"></textarea>
-      </div>
-
-      ${data.isDeveloperAdmin ? `
-      <div class="island-input-group" style="background:#fefce8;border:1px solid #fef08a;border-radius:12px;padding:14px;margin-bottom:20px;">
-        <label style="display:flex;align-items:center;gap:10px;cursor:pointer;margin:0;font-weight:700;color:#854d0e;">
-          <input type="checkbox" name="firstParty" value="true" style="width:18px;height:18px;accent-color:var(--brand);">
-          <span>First-Party Trusted Application</span>
-        </label>
-        <p style="margin:6px 0 0 28px;font-size:12px;color:#a16207;line-height:1.4;">
-          <strong>Developer Admin Privilege:</strong> Mark as internal Playsole ecosystem service. Bypasses user consent prompt during authorization.
+    <form method="POST" action="/developer/apps" id="registerAppForm" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+      <div class="flyout-body">
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:20px;">
+          Create credentials for your project to authenticate users via standard OpenID Connect &amp; OAuth 2.0 PKCE.
         </p>
-      </div>` : ''}
-      <div class="island-modal-actions" style="margin-top:24px;">
+        <div class="island-input-group">
+          <label for="newAppName">Application Name</label>
+          <input type="text" id="newAppName" name="appName" placeholder="e.g. My Awesome App" required maxlength="100">
+        </div>
+        <div class="island-input-group">
+          <label for="newClientId">Client Identifier (Slug)</label>
+          <input type="text" id="newClientId" name="clientId" placeholder="e.g. my-awesome-app (optional, auto-generated)" pattern="[a-zA-Z0-9_-]+" title="Alphanumeric, hyphens, and underscores only">
+        </div>
+        <div class="island-input-group">
+          <label for="newClientType">Application Type</label>
+          <select id="newClientType" name="clientType" style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-size:13.5px;background:var(--surface-card);color:var(--text-primary);">
+            <option value="confidential" selected>Confidential (Web / Backend — uses Client Secret + PKCE)</option>
+            <option value="public">Public Native / Mobile App (iOS, Android, Expo, Flutter — PKCE S256 only, no secret)</option>
+          </select>
+        </div>
+        <div class="island-input-group">
+          <label for="newRedirectUris">Authorized Redirect URIs (one per line or comma-separated)</label>
+          <textarea id="newRedirectUris" name="redirectUris" rows="3" placeholder="https://myapp.com/api/auth/callback&#10;myapp://auth/callback&#10;http://localhost:3000/callback" required style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-family:monospace;font-size:13px;resize:vertical;"></textarea>
+        </div>
+
+        ${data.isDeveloperAdmin ? `
+        <div class="island-input-group dev-first-party-box">
+          <label class="dev-first-party-label">
+            <input type="checkbox" name="firstParty" value="true" style="width:18px;height:18px;accent-color:var(--brand);">
+            <span>First-Party Trusted Application</span>
+          </label>
+          <p class="dev-first-party-desc">
+            <strong>Developer Admin Privilege:</strong> Mark as internal Playsole ecosystem service. Bypasses user consent prompt during authorization.
+          </p>
+        </div>` : ''}
+      </div>
+      <div class="flyout-footer island-modal-actions">
         <button type="button" class="btn-island-secondary" onclick="closeRegisterAppModal()">Cancel</button>
-        <button type="submit" class="btn-island-primary">Create Application</button>
+        <button type="submit" class="btn-island-primary" id="createAppSubmitBtn">Create Application</button>
       </div>
     </form>
   </div>
@@ -3186,16 +3322,79 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
     }, 'image/jpeg', 0.9);
   }
 
-  // Developer Application Modal and Copy Helpers
+  // Developer Application Flyout and Copy Helpers
   function openRegisterAppModal() {
     var m = document.getElementById('registerAppModal');
-    if (m) m.classList.add('open');
+    if (m) {
+      m.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    }
   }
 
   function closeRegisterAppModal() {
     var m = document.getElementById('registerAppModal');
-    if (m) m.classList.remove('open');
+    if (m) {
+      m.classList.remove('open');
+      document.body.style.overflow = '';
+    }
   }
+
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') {
+      var m = document.getElementById('registerAppModal');
+      if (m && m.classList.contains('open')) closeRegisterAppModal();
+    }
+  });
+
+  // Double-submit guard & draft preservation across validation errors for #registerAppForm
+  (function initRegisterAppForm() {
+    var form = document.getElementById('registerAppForm');
+    if (!form) return;
+    var DRAFT_KEY = 'playsole_new_app_draft';
+    var params = new URLSearchParams(window.location.search);
+
+    if (params.get('tab') === 'developer' && params.get('message')) {
+      try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) {}
+    } else if (params.get('tab') === 'developer' && params.get('error')) {
+      try {
+        var raw = sessionStorage.getItem(DRAFT_KEY);
+        if (raw) {
+          var draft = JSON.parse(raw);
+          var appNameEl = document.getElementById('newAppName');
+          var clientIdEl = document.getElementById('newClientId');
+          var clientTypeEl = document.getElementById('newClientType');
+          var urisEl = document.getElementById('newRedirectUris');
+          if (appNameEl && draft.appName) appNameEl.value = draft.appName;
+          if (clientIdEl && draft.clientId) clientIdEl.value = draft.clientId;
+          if (clientTypeEl && draft.clientType) clientTypeEl.value = draft.clientType;
+          if (urisEl && draft.redirectUris) urisEl.value = draft.redirectUris;
+          openRegisterAppModal();
+        }
+      } catch (e) {}
+    }
+
+    var submitting = false;
+    form.addEventListener('submit', function(e) {
+      if (submitting) {
+        e.preventDefault();
+        return;
+      }
+      submitting = true;
+      try {
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+          appName: (document.getElementById('newAppName') || {}).value || '',
+          clientId: (document.getElementById('newClientId') || {}).value || '',
+          clientType: (document.getElementById('newClientType') || {}).value || 'confidential',
+          redirectUris: (document.getElementById('newRedirectUris') || {}).value || '',
+        }));
+      } catch (err) {}
+      var btn = document.getElementById('createAppSubmitBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Creating...';
+      }
+    });
+  })();
 
   function toggleEditRedirectUris(appId, forceState) {
     var formEl = document.getElementById('edit-uris-' + appId);

@@ -881,9 +881,11 @@ router.get('/authorize', authRateLimit, async (req, res) => {
       return;
     }
 
-    // Enforce the client's MFA policy and resolve first-party status in parallel
+    // Enforce the client's MFA policy and resolve first-party status in parallel.
+    // Only playsole-dev (local dev) or clients explicitly flagged first_party=true
+    // in the database may bypass user consent — never trust an unverified prefix.
     const needsMfaCheck = !req.mfaPassed;
-    const prefixFirstParty = clientId === 'playsole-dev' || clientId.startsWith('playsole-');
+    const prefixFirstParty = clientId === 'playsole-dev';
 
     const [mfaRequired, isFirstParty] = await Promise.all([
       needsMfaCheck ? getClientMfaPolicy(req.userId, req.tenantId, clientId) : Promise.resolve(false),
@@ -1509,8 +1511,29 @@ router.post('/recovery/reset', authRateLimit, async (req, res) => {
 router.get('/logout', authRateLimit, logoutHandler);
 router.post('/logout', authRateLimit, logoutHandler);
 
-// Temporary in-memory flash for one-time developer client secret reveal
-const developerSecretFlash = new Map<string, { clientId: string; appName: string; secret: string }>();
+// Distributed one-time flash for developer client secret reveal (works across Cloudflare Worker isolates)
+const DEV_SECRET_FLASH_TTL_MS = 2 * 60 * 1000;
+const MAX_USER_DEVELOPER_APPS = 20;
+const MAX_REDIRECT_URIS_PER_APP = 10;
+
+async function setDeveloperSecretFlash(
+  userId: string,
+  payload: { clientId: string; appName: string; secret: string },
+): Promise<void> {
+  await stateStore.setJsonWithTtl(`dev-secret-flash:${userId}`, payload, DEV_SECRET_FLASH_TTL_MS);
+}
+
+async function consumeDeveloperSecretFlash(
+  userId: string,
+): Promise<{ clientId: string; appName: string; secret: string } | undefined> {
+  const key = `dev-secret-flash:${userId}`;
+  const flash = await stateStore.getJson<{ clientId: string; appName: string; secret: string }>(key);
+  if (flash) {
+    await stateStore.del(key).catch(() => {});
+    return flash;
+  }
+  return undefined;
+}
 
 async function getDeveloperAdminStatus(userId: string, userEmail?: string): Promise<{ isDeveloperAdmin: boolean; role: string }> {
   const adminEmails = (process.env.ADMIN_EMAILS || '')
@@ -1651,9 +1674,10 @@ router.get('/dashboard', async (req, res) => {
   }
 
   try {
-    const [data, alerts] = await Promise.all([
+    const [data, alerts, devFlash] = await Promise.all([
       loadDashboardData(req.userId, req.tenantId, req.supabaseAccessToken),
       listRiskAlerts(req.userId),
+      consumeDeveloperSecretFlash(req.userId),
     ]);
     if (!data.profile?.emailVerified) {
       res.redirect(302, '/verify-email');
@@ -1662,9 +1686,6 @@ router.get('/dashboard', async (req, res) => {
     const activeTab = (req.query.tab as any) || 'overview';
     const message = req.query.message as string | undefined;
     const error = req.query.error as string | undefined;
-
-    const devFlash = req.userId ? developerSecretFlash.get(req.userId) : undefined;
-    if (req.userId && devFlash) developerSecretFlash.delete(req.userId);
 
     res.send(dashboardPage({ ...data, currentSessionId: req.sessionId }, {
       activeTab,
@@ -1862,16 +1883,16 @@ router.get('/developer', (req: Request, res: Response) => {
   res.redirect(302, '/dashboard?tab=developer');
 });
 
-router.post('/developer/apps', express.urlencoded({ extended: false }), express.json(), verifyCsrf, async (req: Request, res: Response) => {
+router.post('/developer/apps', apiRateLimit, express.urlencoded({ extended: false }), express.json(), verifyCsrf, async (req: Request, res: Response) => {
   if (!req.userId) {
     res.redirect(302, '/login?return_to=' + encodeURIComponent('/dashboard?tab=developer'));
     return;
   }
 
   try {
-    const appName = (req.body.appName || '').trim();
-    let clientId = (req.body.clientId || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
-    const redirectUrisRaw = req.body.redirectUris || '';
+    const appName = (typeof req.body.appName === 'string' ? req.body.appName : '').trim();
+    const rawClientIdInput = typeof req.body.clientId === 'string' ? req.body.clientId.trim() : '';
+    const redirectUrisRaw = req.body.redirectUris;
     // Support both Confidential (Web/Backend with secret) and Public (Mobile/Native with mandatory PKCE S256)
     const isPublic =
       req.body.clientType === 'public' ||
@@ -1880,21 +1901,44 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
       req.body.publicClient === true;
     const wantsFirstParty = Boolean(req.body.firstParty === 'on' || req.body.firstParty === 'true' || req.body.firstParty === true);
 
-    if (!appName) {
-      res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('Application name is required.'));
+    if (!appName || appName.length > 100) {
+      res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('Application name is required (max 100 characters).'));
       return;
     }
 
-    if (!clientId) {
-      clientId = appName.toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32);
+    const sanitizeSlug = (raw: string): string =>
+      raw
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/-{2,}/g, '-')
+        .replace(/^[-_]+|[-_]+$/g, '')
+        .slice(0, 48);
+
+    let clientId = rawClientIdInput ? sanitizeSlug(rawClientIdInput) : sanitizeSlug(appName).slice(0, 32);
+    if (!clientId || clientId.length < 3) {
+      if (rawClientIdInput) {
+        res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('Client ID must be 3–48 alphanumeric characters (letters, numbers, hyphens, underscores).'));
+        return;
+      }
+      clientId = `app-${crypto.randomBytes(4).toString('hex')}`;
     }
 
-    const redirectUris = (typeof redirectUrisRaw === 'string' ? redirectUrisRaw.split(/[\r\n,]+/) : redirectUrisRaw)
-      .map((u: string) => u.trim())
-      .filter(Boolean);
+    const rawUriList: string[] =
+      typeof redirectUrisRaw === 'string'
+        ? redirectUrisRaw.split(/[\r\n,]+/)
+        : Array.isArray(redirectUrisRaw)
+          ? redirectUrisRaw.map((u: unknown) => (typeof u === 'string' ? u : ''))
+          : [];
+
+    const redirectUris = Array.from(new Set(rawUriList.map((u) => u.trim()).filter(Boolean)));
 
     if (redirectUris.length === 0) {
       res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('At least one Redirect URI is required.'));
+      return;
+    }
+
+    if (redirectUris.length > MAX_REDIRECT_URIS_PER_APP) {
+      res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(`You can register at most ${MAX_REDIRECT_URIS_PER_APP} Redirect URIs per application.`));
       return;
     }
 
@@ -1906,7 +1950,28 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
       }
     }
 
-    const { isDeveloperAdmin } = await getDeveloperAdminStatus(req.userId);
+    const supabase = getSupabase();
+    const [{ isDeveloperAdmin }, userCheck, ownedAppsCheck] = await Promise.all([
+      getDeveloperAdminStatus(req.userId),
+      supabase.from('users').select('email_verified').eq('id', req.userId).maybeSingle(),
+      supabase.from('clients').select('id', { count: 'exact', head: true }).eq('owner_user_id', req.userId),
+    ]);
+
+    if (userCheck.data && userCheck.data.email_verified === false) {
+      res.redirect(302, '/verify-email');
+      return;
+    }
+
+    if (!isDeveloperAdmin && (ownedAppsCheck.count ?? 0) >= MAX_USER_DEVELOPER_APPS) {
+      res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(`You have reached the maximum of ${MAX_USER_DEVELOPER_APPS} registered applications.`));
+      return;
+    }
+
+    if (!isDeveloperAdmin && clientId.startsWith('playsole-')) {
+      res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('The "playsole-" Client ID prefix is reserved for official Playsole applications.'));
+      return;
+    }
+
     const firstParty = wantsFirstParty && isDeveloperAdmin;
 
     let rawSecret = '';
@@ -1916,10 +1981,9 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
       hashedSecret = crypto.createHash('sha256').update(rawSecret).digest('hex');
     }
 
-    const supabase = getSupabase();
     const { data: existing } = await supabase.from('clients').select('id').eq('client_id', clientId).maybeSingle();
     if (existing) {
-      clientId = `${clientId}-${crypto.randomBytes(3).toString('hex')}`;
+      clientId = `${clientId.slice(0, 40)}-${crypto.randomBytes(3).toString('hex')}`;
     }
 
     const newClientRecord: Record<string, any> = {
@@ -1949,23 +2013,25 @@ router.post('/developer/apps', express.urlencoded({ extended: false }), express.
       }
     }
 
-    await audit({
+    firstPartyClientCache.delete(clientId);
+
+    runInBackground(audit({
       eventType: 'developer.client.created',
       clientId,
       userId: req.userId,
       ipAddress: req.ip,
       userAgent: req.headers['user-agent'],
       metadata: { appName, publicClient: isPublic, firstParty },
-    });
+    }));
 
     if (rawSecret) {
-      developerSecretFlash.set(req.userId, { clientId, appName, secret: rawSecret });
+      await setDeveloperSecretFlash(req.userId, { clientId, appName, secret: rawSecret });
     }
 
     res.redirect(302, '/dashboard?tab=developer&message=' + encodeURIComponent(`Application "${appName}" created successfully.`));
   } catch (err: any) {
     logger.error({ err }, 'POST /developer/apps failed');
-    res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent(err.message || 'Failed to create application.'));
+    res.redirect(302, '/dashboard?tab=developer&error=' + encodeURIComponent('Failed to create application. Please check your inputs and try again.'));
   }
 });
 
@@ -2014,7 +2080,7 @@ router.post('/developer/apps/:id/rotate-secret', express.urlencoded({ extended: 
       userAgent: req.headers['user-agent'],
     });
 
-    developerSecretFlash.set(req.userId, {
+    await setDeveloperSecretFlash(req.userId, {
       clientId: client.client_id,
       appName: client.app_name || client.client_id,
       secret: newSecret,
