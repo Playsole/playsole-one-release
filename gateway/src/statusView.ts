@@ -28,7 +28,7 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
 
   // Default descriptive mapping for each service
   const serviceMeta: Record<string, { role: string; desc: string; icon: string }> = {
-    Auth: { role: 'Identity Provider', desc: 'OIDC Provider, PKCE Token Engine, JWKS & ECDSA Signing', icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z' },
+    Auth: { role: 'Identity Provider', desc: 'OIDC Provider, PKCE Token Engine, JWKS & RS256 Signing', icon: 'M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z' },
     Session: { role: 'State Store', desc: 'Sliding Session Windows, Device Footprinting & Revocation', icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
     Profile: { role: 'Directory & Accounts', desc: 'User Profiles, Avatar Cache, PII Encryption & GDPR Export', icon: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z' },
     Consent: { role: 'OAuth 2.0 Grants', desc: 'Dynamic Scope Approvals, App Authorizations & Grant Lifecycle', icon: 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z' },
@@ -1720,7 +1720,7 @@ ${renderSeoHead(statusSeo)}
             System Status
           </h1>
           <p class="hero-status-desc">
-            Continuous synthetic probes monitor Playsole One identity gateways, ECDSA token signers, distributed session replicas, and database cluster latency.
+            Continuous synthetic probes monitor Playsole One identity gateways, RS256 token signers, distributed session replicas, and database cluster latency.
           </p>
         </div>
       </div>
@@ -1745,9 +1745,9 @@ ${renderSeoHead(statusSeo)}
         </div>
 
         <div class="telemetry-tile">
-          <span class="telemetry-title">Probe Frequency</span>
+          <span class="telemetry-title">Auto-Refresh</span>
           <span class="telemetry-val">30s</span>
-          <span class="telemetry-sub">Active Health Loop</span>
+          <span class="telemetry-sub">5m Cron Probes</span>
         </div>
       </div>
     </section>
@@ -1890,7 +1890,7 @@ ${renderSeoHead(statusSeo)}
   </main>
 
   <footer class="status-footer">
-    Playsole One Identity Platform &bull; Apple Horizontal Island Studio &bull; Real-time Distributed Health Telemetry
+    Playsole One Identity Platform &bull; Real-time Distributed Health Telemetry
   </footer>
 
   <script>

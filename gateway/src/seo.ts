@@ -23,7 +23,7 @@ export const BASE_URL = CANONICAL_ORIGIN;
 export const DEFAULT_OG_IMAGE = `${BASE_URL}/logo.png`;
 export const BRAND_NAME = 'Playsole One';
 export const TWITTER_HANDLE = '@getplaysole';
-export const LAST_MODIFIED_DATE = '2026-12-21';
+export const LAST_MODIFIED_DATE = '2026-12-24';
 
 function escapeAttr(value: string): string {
   return value
@@ -235,11 +235,6 @@ export const landingSeo: SeoPageConfig = {
         'WebAuthn Passkeys, TOTP 2FA, and single-use backup codes',
         'Cross-subdomain Single Sign-On (SSO), Account Chooser, and cross-device handoff',
       ],
-      aggregateRating: {
-        '@type': 'AggregateRating',
-        ratingValue: '4.9',
-        ratingCount: '128',
-      },
     },
     {
       '@context': 'https://schema.org',
@@ -484,13 +479,13 @@ export const LLMS_TXT = `# Playsole One
 ## Key Facts
 - **Canonical Origin / Issuer:** ${BASE_URL}
 - **Company:** Playsole Ltd.
-- **Standards:** OpenID Connect 1.0, OAuth 2.0 Authorization Code + PKCE (S256), RFC 7009 Token Revocation, RFC 9449 DPoP, WebAuthn / Passkeys, TOTP (RFC 6238)
+- **Standards:** OpenID Connect 1.0, OAuth 2.0 Authorization Code + PKCE (S256), RFC 8252 Native/Mobile Public Clients, RFC 7009 Token Revocation, RFC 9449 DPoP, WebAuthn / Passkeys, TOTP (RFC 6238)
 - **Support:** support@playsole.xyz
 
 ## Core Pages
-- [Home](${BASE_URL}/): Platform overview, security architecture, and capabilities.
-- [Developer Documentation](${BASE_URL}/developers): Complete OIDC/OAuth 2.0 integration guide, PKCE examples, JWKS verification, and API reference.
-- [System Status](${BASE_URL}/status): Live uptime telemetry and health checks across gateway, auth, session, profile, consent, and security services.
+- [Sign In](${BASE_URL}/): Playsole One sign-in portal and unified account access.
+- [Developer Documentation](${BASE_URL}/developers): Complete OIDC/OAuth 2.0 integration guide for web and mobile apps, PKCE examples, JWKS verification, and API reference.
+- [System Status](${BASE_URL}/status): Live 30-day and 90-day uptime telemetry and health checks across gateway, auth, session, profile, consent, security, database, and Redis services.
 - [Privacy Policy](${BASE_URL}/privacy): Data encryption, consent auditing, and GDPR compliance.
 - [Terms of Service](${BASE_URL}/terms): Platform terms and developer guidelines.
 
@@ -501,6 +496,7 @@ export const LLMS_TXT = `# Playsole One
 - Token Endpoint: \`${BASE_URL}/token\`
 - UserInfo Endpoint: \`${BASE_URL}/userinfo\`
 - Revocation Endpoint: \`${BASE_URL}/revoke\`
+- End-Session (RP-Initiated Logout) Endpoint: \`${BASE_URL}/sso/logout\`
 
 ## Extended Documentation for LLMs
 - [Full Technical Reference (llms-full.txt)](${BASE_URL}/llms-full.txt): End-to-end integration guide, token lifetimes, session architecture, and security model.
@@ -528,7 +524,7 @@ All public traffic flows through the Playsole One Edge Gateway (${BASE_URL}), wh
 - JWKS: \`GET ${BASE_URL}/.well-known/jwks.json\`
 
 ### Step 1: Authorize
-Redirect the browser to:
+Redirect the browser (or system browser / ASWebAuthenticationSession / Chrome Custom Tabs on mobile per RFC 8252) to:
 \`\`\`
 GET ${BASE_URL}/authorize
   ?response_type=code
@@ -536,12 +532,13 @@ GET ${BASE_URL}/authorize
   &redirect_uri={EXACT_REGISTERED_CALLBACK_URL}
   &code_challenge={BASE64URL_SHA256_OF_CODE_VERIFIER}
   &code_challenge_method=S256
-  &scope=openid+profile+email
+  &scope=openid+profile+email+offline_access
   &state={RANDOM_CSRF_STATE}
+  &nonce={RANDOM_OIDC_NONCE}
 \`\`\`
 
 ### Step 2: Token Exchange
-Send a server-side \`POST\` request:
+Send a \`POST\` request (server-side with \`client_secret\` for confidential web/backend apps, or directly with PKCE S256 and \`token_endpoint_auth_method=none\` for public native/mobile apps):
 \`\`\`
 POST ${BASE_URL}/token
 Content-Type: application/x-www-form-urlencoded
@@ -553,12 +550,13 @@ grant_type=authorization_code
 &client_id={CLIENT_ID}
 &client_secret={CLIENT_SECRET_IF_CONFIDENTIAL}
 \`\`\`
-Returns RS256 \`access_token\` (15 min / 900s default), RS256 \`id_token\`, and opaque rotating \`refresh_token\` (30 days / 2,592,000s default).
+Returns RS256 \`access_token\` (15 min / 900s default), RS256 \`id_token\` (with \`nonce\` echoed when sent), and opaque rotating \`refresh_token\` (30 days / 2,592,000s default).
 
 ### Step 3: Validate ID Token
 Verify the RS256 signature against \`${BASE_URL}/.well-known/jwks.json\` and assert:
 - \`iss === "${BASE_URL}"\`
 - \`aud === "{CLIENT_ID}"\`
+- \`nonce === "{ORIGINAL_NONCE}"\` (when sent)
 - \`exp\` is in the future
 - Use \`sub\` as the immutable user identifier.
 

@@ -1426,7 +1426,7 @@ ${renderSeoHead(developersSeo)}
             </div>
             <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: 16px;">
               <div style="font-size: 11.5px; font-weight: 700; color: var(--accent-cyan); text-transform: uppercase; margin-bottom: 8px;">Step 3: Save Credentials (Confidential or Public PKCE)</div>
-              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">Confidential web/backend apps receive a <code>client_id</code> and one-time <code>client_secret</code> (<code>pso_...</code>) that must stay server-side. Public native/mobile apps (iOS, Android, Expo, Flutter) authenticate with <strong>mandatory S256 PKCE</strong> and no client secret.</p>
+              <p style="font-size: 13.5px; color: var(--text-secondary); margin: 0; line-height: 1.55;">Confidential web/backend apps receive a <code>client_id</code> and one-time <code>client_secret</code> (<code>pso_...</code>) that must stay server-side. Public native/mobile apps (iOS, Android, Expo, Flutter) authenticate with <strong>mandatory S256 PKCE</strong> and no client secret. You can update an app&rsquo;s name or redirect URIs anytime in the Developer Console (Application Type is locked after creation).</p>
             </div>
           </div>
 
@@ -1984,7 +1984,7 @@ function verifyWebhook(rawBody, signatureHeader, secret) {
                 </tr>
                 <tr>
                   <td><span class="badge-pill badge-amber">session.revoked</span></td>
-                  <td>Fired when a session is invalidated manually or via admin panel.</td>
+                  <td>Fired when a session is invalidated manually or by an administrator.</td>
                   <td><code>sessionId, userId, reason</code></td>
                   <td>HTTP POST &bull; HMAC-SHA256</td>
                 </tr>
