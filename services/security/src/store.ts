@@ -274,10 +274,14 @@ export async function getDevice(id: string, userId: string): Promise<Device | un
 export async function upsertDevice(device: {
   userId: string; fingerprint: string; label: string; userAgent?: string;
   ipAddress?: string; country?: string; city?: string; trusted?: boolean;
+  hasRiskSignals?: boolean;
 }): Promise<Device> {
   const supabase = getSupabase();
   const existing = await getDeviceByFingerprint(device.userId, device.fingerprint);
   if (existing) {
+    // Preserve the user's manual trust decision on known devices; only downgrade
+    // to untrusted if fresh risk signals were detected on this sign-in.
+    const nextTrusted = device.hasRiskSignals ? false : existing.trusted;
     const { data, error } = await supabase
       .from('devices')
       .update({
@@ -285,7 +289,7 @@ export async function upsertDevice(device: {
         ip_address: device.ipAddress ?? existing.ipAddress ?? null,
         country: device.country ?? existing.country ?? null,
         city: device.city ?? existing.city ?? null,
-        trusted: device.trusted ?? existing.trusted,
+        trusted: nextTrusted,
         last_seen_at: new Date().toISOString(),
       })
       .eq('id', existing.id)

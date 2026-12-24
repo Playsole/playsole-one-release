@@ -33,6 +33,7 @@ export interface DashboardSession {
 export interface DashboardDevice {
   id: string;
   label: string;
+  fingerprint?: string;
   userAgent?: string;
   ipAddress?: string;
   country?: string;
@@ -74,6 +75,7 @@ export interface DashboardData {
   isDeveloperAdmin?: boolean;
   role?: string;
   currentSessionId?: string;
+  currentDeviceFingerprint?: string;
 }
 
 export interface DashboardOptions {
@@ -223,10 +225,14 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
 
   const sessionRows = data.sessions.map((s) => {
     const isCurrent = data.currentSessionId && s.id === data.currentSessionId;
+    const lastSeenIso = s.lastSeenAt ? new Date(s.lastSeenAt).toISOString() : new Date(s.createdAt).toISOString();
     const lastSeen = s.lastSeenAt ? new Date(s.lastSeenAt).toLocaleString() : new Date(s.createdAt).toLocaleString();
     const rawUa = s.userAgent || (typeof s.deviceInfo?.ua === 'string' ? s.deviceInfo.ua : '');
     const friendlyUa = formatUserAgent(rawUa);
     const ip = s.ipAddress ? escapeHtml(cleanIp(s.ipAddress)) : '';
+    const confirmMsg = isCurrent
+      ? 'Revoke your current session? You will be signed out of this device immediately.'
+      : 'Revoke this session? That browser will be signed out.';
     return `
       <div class="telemetry-session-card ${isCurrent ? 'is-current' : ''}">
         <div class="session-card-icon">
@@ -239,34 +245,37 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
             ${s.mfaPassed ? '<span class="status-capsule capsule-mfa">2FA Passed</span>' : ''}
           </div>
           <div class="session-card-meta">
-            ${ip ? ip + ' &middot; ' : ''}Client: ${escapeHtml(s.clientId || 'Playsole One')} &middot; Active ${lastSeen}
+            ${ip ? ip + ' &middot; ' : ''}Active <time class="local-time" datetime="${escapeHtml(lastSeenIso)}">${escapeHtml(lastSeen)}</time>
           </div>
         </div>
         <div class="session-card-action">
-          <form method="POST" action="/security/sessions/${escapeHtml(s.id)}/revoke" data-confirm="Revoke this session? That browser will be signed out.">
-            <button type="submit" class="btn-island-danger btn-sm">Revoke</button>
+          <form method="POST" action="/security/sessions/${escapeHtml(s.id)}/revoke" data-confirm="${confirmMsg}">
+            <button type="submit" class="btn-island-danger btn-sm">${isCurrent ? 'Sign Out' : 'Revoke'}</button>
           </form>
         </div>
       </div>`;
   }).join('');
 
   const deviceRows = data.devices.map((d) => {
-    const where = ([d.country, d.city].filter(Boolean) as string[]).map(escapeHtml).join(', ');
+    const isCurrentDevice = Boolean(data.currentDeviceFingerprint && d.fingerprint && d.fingerprint === data.currentDeviceFingerprint);
+    const where = ([d.city, d.country].filter(Boolean) as string[]).map(escapeHtml).join(', ');
+    const lastSeenIso = d.lastSeenAt ? new Date(d.lastSeenAt).toISOString() : '';
     const lastSeen = d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString() : '—';
     const friendlyLabel = (d.label && d.label !== 'Web browser') ? d.label : formatDeviceLabel(d.userAgent);
     const cleanDeviceIp = cleanIp(d.ipAddress);
     return `
-      <div class="telemetry-session-card">
+      <div class="telemetry-session-card ${isCurrentDevice ? 'is-current' : ''}">
         <div class="session-card-icon">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg>
         </div>
         <div class="session-card-body">
           <div class="session-card-title">
             <span title="${escapeHtml(d.userAgent || friendlyLabel)}">${escapeHtml(friendlyLabel)}</span>
+            ${isCurrentDevice ? '<span class="status-capsule capsule-current">This Device</span>' : ''}
             ${d.trusted ? '<span class="status-capsule capsule-success">Trusted</span>' : '<span class="status-capsule capsule-neutral">Untrusted</span>'}
           </div>
           <div class="session-card-meta">
-            ${cleanDeviceIp ? escapeHtml(cleanDeviceIp) + ' &middot; ' : ''}${where ? where + ' &middot; ' : ''}Last seen ${lastSeen}
+            ${cleanDeviceIp ? escapeHtml(cleanDeviceIp) + ' &middot; ' : ''}${where ? where + ' &middot; ' : ''}Last seen ${lastSeenIso ? `<time class="local-time" datetime="${escapeHtml(lastSeenIso)}">${escapeHtml(lastSeen)}</time>` : '—'}
           </div>
         </div>
         <div class="session-card-action">
@@ -2464,11 +2473,15 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
 
       <!-- Active Sessions Column -->
       <div class="studio-card bento-col-6">
-        <div class="studio-card-header">
+        <div class="studio-card-header" style="align-items:center;">
           <div class="studio-card-title">
             <h2>Active Sessions</h2>
             <p>Devices and browsers currently authenticated.</p>
           </div>
+          ${data.sessions.length > 1 ? `
+          <form method="POST" action="/security/sessions/revoke-others" data-confirm="Sign out all other browsers and devices? Your current session will stay signed in.">
+            <button type="submit" class="btn-island-secondary btn-sm">Sign Out Others</button>
+          </form>` : ''}
         </div>
         ${sessionRows || '<div style="padding:16px 0;font-size:14px;color:var(--text-muted)">No active sessions found.</div>'}
       </div>
@@ -3371,6 +3384,23 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
         });
     }, 'image/jpeg', 0.9);
   }
+
+  // Format server-rendered UTC timestamps into the user's local browser timezone
+  (function formatLocalTimestamps() {
+    document.querySelectorAll('time.local-time[datetime]').forEach(function(el) {
+      var iso = el.getAttribute('datetime');
+      if (!iso) return;
+      var d = new Date(iso);
+      if (!isNaN(d.getTime())) {
+        el.textContent = d.toLocaleString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      }
+    });
+  })();
 
   // Developer Application Flyout and Copy Helpers
   function openRegisterAppModal() {

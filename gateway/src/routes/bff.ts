@@ -202,6 +202,7 @@ async function trackUserDevice(
   }
   const label = formatDeviceLabel(userAgent);
   const country = detectCountrySync(req);
+  const city = req.get('cf-ipcity') || undefined;
   // Fire-and-forget device reporting (registered with ctx.waitUntil on Workers)
   // so login redirects immediately without blocking on Security + Supabase + Redis.
   runInBackground((async () => {
@@ -212,6 +213,7 @@ async function trackUserDevice(
         userAgent,
         ipAddress,
         country,
+        city,
       }, supabaseAccessToken);
       if (reported.riskSignals.length > 0) {
         await createRiskAlert(userId, tenantId, {
@@ -1594,7 +1596,10 @@ async function loadDashboardData(userId: string, tenantId: string | undefined, s
     getDeveloperAdminStatus(userId),
   ]);
   const seenIds = new Set<string>();
+  // Show only browser/BFF sessions under Active Sessions (OAuth client token
+  // sessions are managed via Connected Apps / Grants and have clientId set).
   const dedupedSessions = sessions.filter((s) => {
+    if (s.clientId) return false;
     if (seenIds.has(s.id)) return false;
     seenIds.add(s.id);
     return true;
@@ -1700,7 +1705,8 @@ router.get('/dashboard', async (req, res) => {
     const message = req.query.message as string | undefined;
     const error = req.query.error as string | undefined;
 
-    res.send(dashboardPage({ ...data, currentSessionId: req.sessionId }, {
+    const currentDeviceFingerprint = req.cookies?.[deviceCookieName()] as string | undefined;
+    res.send(dashboardPage({ ...data, currentSessionId: req.sessionId, currentDeviceFingerprint }, {
       activeTab,
       message,
       error,
@@ -1728,7 +1734,8 @@ router.get('/security', async (req, res) => {
       res.redirect(302, '/verify-email');
       return;
     }
-    res.send(dashboardPage({ ...data, currentSessionId: req.sessionId }, {
+    const currentDeviceFingerprint = req.cookies?.[deviceCookieName()] as string | undefined;
+    res.send(dashboardPage({ ...data, currentSessionId: req.sessionId, currentDeviceFingerprint }, {
       activeTab: 'security',
       message: req.query.message as string,
       error: req.query.error as string,
@@ -1830,35 +1837,94 @@ router.post('/security/backup-codes', verifyCsrf, async (req, res) => {
   res.send(dashboardPage({ ...data, currentSessionId: req.sessionId }, { activeTab: 'security', backupCodes: result.codes, message: 'New backup codes generated.' }));
 });
 
-router.post('/security/sessions/:id/revoke', verifyCsrf, async (req, res) => {
+router.post('/security/sessions/revoke-others', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.redirect(302, `/login?return_to=${encodeURIComponent('/dashboard?tab=security')}&error=${encodeURIComponent('Your session expired.')}`); return; }
-  const sessions = await getSessions(req.userId);
-  const own = sessions.some((s) => s.id === req.params.id);
-  if (!own) {
-    res.status(403).json({ error: 'forbidden', error_description: 'That session does not belong to you.' });
-    return;
+  try {
+    const sessions = await getSessions(req.userId);
+    const others = sessions.filter((s) => !s.clientId && s.id !== req.sessionId);
+    await Promise.all(
+      others.map(async (s) => {
+        await revokeSession(s.id);
+        invalidateSessionCache(s.id);
+      }),
+    );
+    const msg = others.length === 0
+      ? 'No other active browser sessions to sign out.'
+      : `Signed out ${others.length} other session${others.length === 1 ? '' : 's'}.`;
+    res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent(msg));
+  } catch (err) {
+    logger.error({ err, userId: req.userId }, 'POST /security/sessions/revoke-others failed');
+    res.redirect(302, '/dashboard?tab=security&error=' + encodeURIComponent('Could not revoke other sessions. Please try again.'));
   }
-  await revokeSession(req.params.id);
-  invalidateSessionCache(req.params.id);
-  res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Session revoked.'));
 });
 
-router.post('/security/devices/:id/trust', async (req, res) => {
+router.post('/security/sessions/:id/revoke', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.redirect(302, `/login?return_to=${encodeURIComponent('/dashboard?tab=security')}&error=${encodeURIComponent('Your session expired.')}`); return; }
-  await setDeviceTrusted(req.userId, req.params.id, true, req.tenantId);
-  res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device trusted.'));
+  try {
+    const sessions = await getSessions(req.userId);
+    const own = sessions.some((s) => s.id === req.params.id);
+    if (!own) {
+      res.status(403).json({ error: 'forbidden', error_description: 'That session does not belong to you.' });
+      return;
+    }
+    await revokeSession(req.params.id);
+    invalidateSessionCache(req.params.id);
+
+    // If the user revoked their own current session, clear cookies cleanly and go to /login
+    if (req.params.id === req.sessionId) {
+      const cookieName = sessionCookieName();
+      const domain = ssoCookieDomain();
+      res.clearCookie(cookieName, { path: '/' });
+      res.clearCookie('playsole_session', { path: '/' });
+      res.clearCookie('__Secure-playsole_session', { path: '/' });
+      res.clearCookie('__Host-playsole_session', { path: '/' });
+      if (domain) {
+        res.clearCookie(cookieName, { path: '/', domain });
+        res.clearCookie('playsole_session', { path: '/', domain });
+        res.clearCookie('__Secure-playsole_session', { path: '/', domain });
+      }
+      res.redirect(302, '/login?message=' + encodeURIComponent('You have signed out of this device.'));
+      return;
+    }
+
+    res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Session revoked.'));
+  } catch (err) {
+    logger.error({ err, userId: req.userId, sessionId: req.params.id }, 'POST /security/sessions/:id/revoke failed');
+    res.redirect(302, '/dashboard?tab=security&error=' + encodeURIComponent('Could not revoke session. Please try again.'));
+  }
 });
 
-router.post('/security/devices/:id/untrust', async (req, res) => {
+router.post('/security/devices/:id/trust', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.redirect(302, `/login?return_to=${encodeURIComponent('/dashboard?tab=security')}&error=${encodeURIComponent('Your session expired.')}`); return; }
-  await setDeviceTrusted(req.userId, req.params.id, false, req.tenantId);
-  res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device marked untrusted.'));
+  try {
+    await setDeviceTrusted(req.userId, req.params.id, true, req.tenantId);
+    res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device trusted.'));
+  } catch (err) {
+    logger.error({ err, userId: req.userId, deviceId: req.params.id }, 'POST /security/devices/:id/trust failed');
+    res.redirect(302, '/dashboard?tab=security&error=' + encodeURIComponent('Could not update device trust status.'));
+  }
 });
 
-router.post('/security/devices/:id/remove', async (req, res) => {
+router.post('/security/devices/:id/untrust', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.redirect(302, `/login?return_to=${encodeURIComponent('/dashboard?tab=security')}&error=${encodeURIComponent('Your session expired.')}`); return; }
-  await removeDevice(req.userId, req.params.id, req.tenantId);
-  res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device forgotten.'));
+  try {
+    await setDeviceTrusted(req.userId, req.params.id, false, req.tenantId);
+    res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device marked untrusted.'));
+  } catch (err) {
+    logger.error({ err, userId: req.userId, deviceId: req.params.id }, 'POST /security/devices/:id/untrust failed');
+    res.redirect(302, '/dashboard?tab=security&error=' + encodeURIComponent('Could not update device trust status.'));
+  }
+});
+
+router.post('/security/devices/:id/remove', apiRateLimit, verifyCsrf, async (req, res) => {
+  if (!req.userId) { res.redirect(302, `/login?return_to=${encodeURIComponent('/dashboard?tab=security')}&error=${encodeURIComponent('Your session expired.')}`); return; }
+  try {
+    await removeDevice(req.userId, req.params.id, req.tenantId);
+    res.redirect(302, '/dashboard?tab=security&message=' + encodeURIComponent('Device forgotten.'));
+  } catch (err) {
+    logger.error({ err, userId: req.userId, deviceId: req.params.id }, 'POST /security/devices/:id/remove failed');
+    res.redirect(302, '/dashboard?tab=security&error=' + encodeURIComponent('Could not forget device.'));
+  }
 });
 
 async function logoutHandler(req: Request, res: Response) {

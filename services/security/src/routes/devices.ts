@@ -67,6 +67,7 @@ router.post('/devices', async (req, res) => {
     country: input.country,
     city: input.city,
     trusted: risk.signals.length === 0,
+    hasRiskSignals: risk.signals.length > 0,
   });
 
   if (risk.signals.length > 0) {
