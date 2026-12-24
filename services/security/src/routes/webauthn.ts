@@ -7,15 +7,15 @@ import {
   verifyRegistrationResponse,
   verifyAuthenticationResponse,
 } from '@simplewebauthn/server';
-import { audit } from '@playsole-one/shared';
+import { audit, getSupabase } from '@playsole-one/shared';
 import {
-  getUserMfaState, setUserMfaState,
-  listWebAuthnCredentials, getWebAuthnCredential, createWebAuthnCredential,
+  setUserMfaState,
+  listWebAuthnCredentials, getWebAuthnCredential, getWebAuthnCredentialById, createWebAuthnCredential,
   updateCredentialCounter, deleteWebAuthnCredential,
   createMfaChallenge, consumeMfaChallenge,
-  listTotpMethods, getBackupCodeStats, deleteBackupCodes,
+  listTotpMethods, deleteBackupCodes,
 } from '../store';
-import { config } from '../config';
+import { config, getExpectedOrigins, getRpId } from '../config';
 
 const router = Router();
 
@@ -56,8 +56,14 @@ router.post('/mfa/webauthn/register/options', async (req, res) => {
   const auth = requireUser(req, res);
   if (!auth) return;
 
-  const parsed = z.object({ deviceLabel: z.string().max(128).optional() }).safeParse(req.body ?? {});
-  const deviceLabel = parsed.success && parsed.data.deviceLabel ? parsed.data.deviceLabel : 'Security key';
+  const parsed = z.object({
+    deviceLabel: z.string().max(128).optional(),
+    userName: z.string().max(255).optional(),
+    displayName: z.string().max(255).optional(),
+  }).safeParse(req.body ?? {});
+  const deviceLabel = parsed.success && parsed.data.deviceLabel?.trim() ? parsed.data.deviceLabel.trim() : 'Passkey';
+  const userName = parsed.success && parsed.data.userName?.trim() ? parsed.data.userName.trim() : auth.userId;
+  const displayName = parsed.success && parsed.data.displayName?.trim() ? parsed.data.displayName.trim() : userName;
 
   const existing = await listWebAuthnCredentials(auth.userId);
   const excludeCredentials = existing.map((c) => ({
@@ -69,18 +75,20 @@ router.post('/mfa/webauthn/register/options', async (req, res) => {
   const challenge = newChallenge();
   const options = await generateRegistrationOptions({
     rpName: config.rpName,
-    rpID: config.rpId,
-    userName: auth.userId,
+    rpID: getRpId(),
+    userName,
+    userDisplayName: displayName,
     userID: Buffer.from(auth.userId, 'utf8'),
     challenge,
     excludeCredentials,
     authenticatorSelection: {
-      residentKey: 'preferred',
+      residentKey: 'required',
+      requireResidentKey: true,
       userVerification: 'preferred',
     },
   });
 
-  await createMfaChallenge(challenge, 'registration', auth.userId, { deviceLabel, username: auth.userId });
+  await createMfaChallenge(challenge, 'registration', auth.userId, { deviceLabel, username: userName });
 
   res.json(options);
 });
@@ -117,7 +125,7 @@ router.post('/mfa/webauthn/register', async (req, res) => {
     return;
   }
 
-  const challenge = await consumeMfaChallenge(clientData.challenge, 'registration');
+  const challenge = await consumeMfaChallenge(clientData.challenge, 'registration', auth.userId);
   if (!challenge) {
     res.status(400).json({ error: 'invalid_challenge', error_description: 'Registration challenge is invalid or expired.' });
     return;
@@ -128,8 +136,8 @@ router.post('/mfa/webauthn/register', async (req, res) => {
     verification = await verifyRegistrationResponse({
       response: parsed.data.response as any,
       expectedChallenge: clientData.challenge,
-      expectedOrigin: config.rpOrigin,
-      expectedRPID: config.rpId,
+      expectedOrigin: getExpectedOrigins(),
+      expectedRPID: getRpId(),
       requireUserVerification: false,
     });
   } catch (err: any) {
@@ -145,14 +153,18 @@ router.post('/mfa/webauthn/register', async (req, res) => {
   const credentialId = verification.registrationInfo.credential.id;
   const publicKey = Buffer.from(verification.registrationInfo.credential.publicKey).toString('base64url');
   const transports = parsed.data.response.response.transports ?? [];
-  const deviceLabel = parsed.data.deviceLabel ?? (challenge.payload?.deviceLabel as string) ?? 'Security key';
+  const deviceLabel = parsed.data.deviceLabel?.trim() || (challenge.payload?.deviceLabel as string) || 'Passkey';
 
   const credential = await createWebAuthnCredential(auth.userId, credentialId, publicKey, deviceLabel, transports);
 
-  const state = await getUserMfaState(auth.userId);
+  // Rebuild full MFA methods list so enrolling an additional passkey preserves existing passkeys
+  const [totp, allWebAuthn] = await Promise.all([
+    listTotpMethods(auth.userId),
+    listWebAuthnCredentials(auth.userId),
+  ]);
   const methods = [
-    ...state.mfaMethods.filter((m) => m.type !== 'webauthn'),
-    { type: 'webauthn', id: credential.id, name: deviceLabel, createdAt: new Date().toISOString() },
+    ...totp.filter((t) => t.verified).map((t) => ({ type: 'totp', id: t.id, name: t.name, createdAt: t.createdAt })),
+    ...allWebAuthn.map((c) => ({ type: 'webauthn', id: c.id, name: c.deviceLabel, createdAt: c.createdAt })),
   ];
   await setUserMfaState(auth.userId, true, methods);
 
@@ -177,7 +189,7 @@ router.post('/mfa/webauthn/authenticate/options', async (req, res) => {
 
   const challenge = newChallenge();
   const options = await generateAuthenticationOptions({
-    rpID: config.rpId,
+    rpID: getRpId(),
     allowCredentials,
     challenge,
     userVerification: 'preferred',
@@ -224,7 +236,7 @@ router.post('/mfa/webauthn/authenticate', async (req, res) => {
     return;
   }
 
-  const challenge = await consumeMfaChallenge(clientData.challenge, 'authentication');
+  const challenge = await consumeMfaChallenge(clientData.challenge, 'authentication', auth.userId);
   if (!challenge) {
     res.status(400).json({ error: 'invalid_challenge', error_description: 'Authentication challenge is invalid or expired.' });
     return;
@@ -235,8 +247,8 @@ router.post('/mfa/webauthn/authenticate', async (req, res) => {
     verification = await verifyAuthenticationResponse({
       response: parsed.data.response as any,
       expectedChallenge: clientData.challenge,
-      expectedOrigin: config.rpOrigin,
-      expectedRPID: config.rpId,
+      expectedOrigin: getExpectedOrigins(),
+      expectedRPID: getRpId(),
       credential: {
         id: stored.credentialId,
         publicKey: b64urlToBytes(stored.publicKey),
@@ -258,6 +270,103 @@ router.post('/mfa/webauthn/authenticate', async (req, res) => {
 
   void audit({ eventType: 'mfa.webauthn_verified', userId: auth.userId, tenantId: auth.tenantId, metadata: { credentialId: stored.credentialId } });
   res.json({ ok: true, method: 'webauthn' });
+});
+
+/**
+ * Passwordless Passkey Sign-In (Step 1): generate discoverable credential
+ * authentication options (empty allowCredentials, userVerification required).
+ */
+router.post('/mfa/webauthn/login/options', async (_req, res) => {
+  const challenge = newChallenge();
+  const options = await generateAuthenticationOptions({
+    rpID: getRpId(),
+    allowCredentials: [],
+    challenge,
+    userVerification: 'required',
+  });
+
+  await createMfaChallenge(challenge, 'authentication', undefined, { mode: 'passwordless' });
+  res.json(options);
+});
+
+/**
+ * Passwordless Passkey Sign-In (Step 2): verify a discoverable credential
+ * assertion with mandatory user verification and return the authenticated userId.
+ */
+router.post('/mfa/webauthn/login', async (req, res) => {
+  const parsed = z.object({ response: authenticationResponseSchema }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_request', error_description: 'Invalid passkey assertion.' });
+    return;
+  }
+
+  const clientData = decodeClientData(parsed.data.response.response.clientDataJSON);
+  if (!clientData || clientData.type !== 'webauthn.get') {
+    res.status(400).json({ error: 'invalid_response', error_description: 'Malformed client data.' });
+    return;
+  }
+
+  const stored = await getWebAuthnCredentialById(parsed.data.response.id);
+  if (!stored) {
+    res.status(401).json({ error: 'credential_not_found', error_description: 'No Playsole One account matches this passkey.' });
+    return;
+  }
+
+  // If authenticator returned a userHandle, ensure it matches the stored credential owner
+  if (parsed.data.response.response.userHandle) {
+    const decodedHandle = Buffer.from(parsed.data.response.response.userHandle, 'base64url').toString('utf8');
+    if (decodedHandle && decodedHandle !== stored.userId) {
+      res.status(401).json({ error: 'verification_failed', error_description: 'Passkey user mismatch.' });
+      return;
+    }
+  }
+
+  const challenge = await consumeMfaChallenge(clientData.challenge, 'authentication');
+  if (!challenge) {
+    res.status(400).json({ error: 'invalid_challenge', error_description: 'Passkey sign-in challenge expired. Please try again.' });
+    return;
+  }
+
+  let verification;
+  try {
+    verification = await verifyAuthenticationResponse({
+      response: parsed.data.response as any,
+      expectedChallenge: clientData.challenge,
+      expectedOrigin: getExpectedOrigins(),
+      expectedRPID: getRpId(),
+      credential: {
+        id: stored.credentialId,
+        publicKey: b64urlToBytes(stored.publicKey),
+        counter: stored.counter,
+      },
+      requireUserVerification: true,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: 'verification_failed', error_description: err?.message ?? 'Passkey verification failed.' });
+    return;
+  }
+
+  if (!verification.verified) {
+    res.status(400).json({ error: 'verification_failed', error_description: 'Passkey could not be verified.' });
+    return;
+  }
+
+  await updateCredentialCounter(stored.id, stored.userId, verification.authenticationInfo.newCounter);
+
+  const { data: userRow } = await getSupabase()
+    .from('users')
+    .select('tenant_id')
+    .eq('id', stored.userId)
+    .maybeSingle();
+  const tenantId = (userRow as any)?.tenant_id ?? '00000000-0000-0000-0000-000000000001';
+
+  void audit({
+    eventType: 'mfa.webauthn_passwordless_login',
+    userId: stored.userId,
+    tenantId,
+    metadata: { credentialId: stored.credentialId },
+  });
+  res.json({ ok: true, userId: stored.userId, tenantId, method: 'webauthn' });
 });
 
 /** Remove a WebAuthn credential. */

@@ -9,7 +9,8 @@ import {
   loginUser, registerUser, createSession, updateSessionTokens, deleteSession, markSessionMfaPassed,
   checkConsent, createConsentGrant, upsertConsentGrant, getProfile, updateProfile, getGrants, revokeGrant,
   sendMagicLink, verifyMagicLink, sendPhoneVerification, confirmPhone, verifyEmailOtp, resendEmailOtp,
-  getMfaStatus, verifyTotpChallenge, verifyBackupCode, webauthnAuthOptions, webauthnAuthenticate, reportDevice,
+  getMfaStatus, verifyTotpChallenge, verifyBackupCode, webauthnAuthOptions, webauthnAuthenticate,
+  webauthnLoginOptions, webauthnPasswordlessLogin, reportDevice,
   beginTotpEnrollment, confirmTotpEnrollment, removeTotpMethod,
   webauthnRegisterOptions, webauthnRegister, removeWebAuthnCredential,
   generateBackupCodes, getDevices, setDeviceTrusted, removeDevice,
@@ -43,6 +44,7 @@ router.use('/security', express.urlencoded({ extended: false }));
 router.use('/recovery', express.urlencoded({ extended: false }));
 // Fix #2: WebAuthn endpoints receive JSON from the browser's fetch() calls.
 router.use('/api/mfa/webauthn', express.json());
+router.use('/api/auth/passkey', express.json());
 router.use('/security/webauthn', express.json());
 
 // Pending authorization requests and MFA step-up logins are parked in the
@@ -835,6 +837,51 @@ router.post('/api/mfa/webauthn/authenticate', apiRateLimit, async (req, res) => 
   } catch (err: any) {
     logger.error({ err }, 'WebAuthn MFA login failed');
     res.status(502).json({ error: 'server_error', error_description: 'Could not finish sign-in — please try again.' });
+  }
+});
+
+// Passwordless Passkey Sign-In (discoverable WebAuthn credentials with mandatory UV)
+router.post('/api/auth/passkey/options', authRateLimit, async (_req, res) => {
+  try {
+    const options = await webauthnLoginOptions();
+    res.json(options);
+  } catch (err: any) {
+    res.status(500).json({ error: 'server_error', error_description: err?.message ?? 'Failed to start passkey sign-in.' });
+  }
+});
+
+router.post('/api/auth/passkey/verify', authRateLimit, async (req, res) => {
+  try {
+    const result = await webauthnPasswordlessLogin(req.body?.response);
+    if ('error' in result) {
+      res.status(401).json(result);
+      return;
+    }
+
+    const session = await createSession(
+      result.userId,
+      result.tenantId,
+      undefined,
+      undefined,
+      { mfaPassed: true, ipAddress: getClientIp(req), userAgent: req.get('user-agent') },
+    );
+    res.cookie(sessionCookieName(), session.id, sessionCookieOptions());
+    await trackUserDevice(req, res, result.userId, result.tenantId);
+
+    const pendingAuthId = typeof req.body?.pending_auth === 'string' && req.body.pending_auth ? req.body.pending_auth : undefined;
+    let redirect = validateReturnTo(req.body?.return_to) ?? '/dashboard';
+    if (pendingAuthId) {
+      const pending = await getPendingAuth(pendingAuthId);
+      if (pending?.originalUrl) {
+        redirect = pending.originalUrl;
+        await stateStore.del(`pending-auth:${pendingAuthId}`);
+      }
+    }
+
+    res.json({ ok: true, redirect });
+  } catch (err: any) {
+    logger.error({ err }, 'Passwordless passkey login failed');
+    res.status(502).json({ error: 'server_error', error_description: 'Could not finish passkey sign-in — please try again.' });
   }
 });
 
@@ -1800,19 +1847,26 @@ router.post('/security/totp/:id/remove', verifyCsrf, async (req, res) => {
 });
 
 // Passkey registration is WebAuthn-driven, so it is JSON — the page JS calls these.
-router.post('/security/webauthn/register/options', apiRateLimit, async (req, res) => {
+router.post('/security/webauthn/register/options', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.status(401).json({ error: 'unauthenticated' }); return; }
   try {
-    const options = await webauthnRegisterOptions(req.userId, req.tenantId, 'Web browser');
+    const requestedLabel = typeof req.body?.deviceLabel === 'string' ? req.body.deviceLabel.trim().slice(0, 64) : '';
+    const deviceLabel = requestedLabel || formatDeviceLabel(req.get('user-agent') || '') || 'Passkey';
+    const profile = await getProfile(req.userId, req.tenantId, req.supabaseAccessToken).catch(() => null);
+    const userName = profile?.email || req.userId;
+    const displayName = profile?.displayName || profile?.email || 'Playsole One User';
+    const options = await webauthnRegisterOptions(req.userId, req.tenantId, deviceLabel, userName, displayName);
     res.json(options);
   } catch (err: any) {
     res.status(500).json({ error: 'server_error', error_description: err?.message ?? 'Failed to start passkey registration.' });
   }
 });
 
-router.post('/security/webauthn/register', apiRateLimit, async (req, res) => {
+router.post('/security/webauthn/register', apiRateLimit, verifyCsrf, async (req, res) => {
   if (!req.userId) { res.status(401).json({ error: 'unauthenticated' }); return; }
-  const result = await webauthnRegister(req.userId, req.body.response, req.tenantId, 'Web browser');
+  const requestedLabel = typeof req.body?.deviceLabel === 'string' ? req.body.deviceLabel.trim().slice(0, 64) : '';
+  const deviceLabel = requestedLabel || formatDeviceLabel(req.get('user-agent') || '') || 'Passkey';
+  const result = await webauthnRegister(req.userId, req.body.response, req.tenantId, deviceLabel);
   if ('error' in result) {
     res.status(400).json(result);
     return;

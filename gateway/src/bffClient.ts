@@ -378,7 +378,7 @@ export interface MfaStatus {
   mfaEnabled: boolean;
   mfaRequired: boolean;
   hasMfa: boolean;
-  methods: Array<{ type: string; id: string; name: string; createdAt: string }>;
+  methods: Array<{ type: string; id: string; name: string; createdAt: string; lastUsedAt?: string }>;
   backupCodes: { total: number; used: number };
 }
 
@@ -461,11 +461,40 @@ export async function removeTotpMethod(userId: string, totpId: string, tenantId?
   });
 }
 
-export async function webauthnRegisterOptions(userId: string, tenantId?: string, deviceLabel?: string): Promise<any> {
+export async function webauthnLoginOptions(): Promise<any> {
+  const res = await fetchWithTimeout(`${SECURITY_URL}/mfa/webauthn/login/options`, {
+    method: 'POST',
+    headers: withSecret({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw new Error('Failed to generate passkey sign-in options');
+  return res.json();
+}
+
+export async function webauthnPasswordlessLogin(
+  response: unknown,
+): Promise<{ ok: boolean; userId: string; tenantId: string; method: string } | { error: string; errorDescription: string }> {
+  const res = await fetchWithTimeout(`${SECURITY_URL}/mfa/webauthn/login`, {
+    method: 'POST',
+    headers: withSecret({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ response }),
+  });
+  const body = await res.json() as Record<string, any>;
+  if (!res.ok) return { error: body.error ?? 'unknown', errorDescription: body.error_description ?? 'Passkey sign-in failed.' };
+  return { ok: true, userId: body.userId, tenantId: body.tenantId, method: body.method };
+}
+
+export async function webauthnRegisterOptions(
+  userId: string,
+  tenantId?: string,
+  deviceLabel?: string,
+  userName?: string,
+  displayName?: string,
+): Promise<any> {
   const res = await fetchWithTimeout(`${SECURITY_URL}/mfa/webauthn/register/options`, {
     method: 'POST',
     headers: withSecret({ 'Content-Type': 'application/json', 'x-authenticated-user-id': userId, ...(tenantId ? { 'x-tenant-id': tenantId } : {}) }),
-    body: JSON.stringify({ deviceLabel }),
+    body: JSON.stringify({ deviceLabel, userName, displayName }),
   });
   if (!res.ok) throw new Error('Failed to generate passkey registration options');
   return res.json();

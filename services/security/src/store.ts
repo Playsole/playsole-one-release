@@ -131,6 +131,14 @@ export async function getWebAuthnCredential(credentialId: string, userId: string
   return data ? toCredential(data) : undefined;
 }
 
+/** Look up a discoverable WebAuthn credential by credential_id (for passwordless sign-in). */
+export async function getWebAuthnCredentialById(credentialId: string): Promise<WebAuthnCredential | undefined> {
+  const { data } = await getSupabase()
+    .from('webauthn_credentials').select('*')
+    .eq('credential_id', credentialId).maybeSingle();
+  return data ? toCredential(data) : undefined;
+}
+
 export async function createWebAuthnCredential(
   userId: string, credentialId: string, publicKey: string, deviceLabel: string, transports: string[],
 ): Promise<WebAuthnCredential> {
@@ -182,13 +190,24 @@ export async function createMfaChallenge(
   if (error) throw new Error(`Failed to create MFA challenge: ${error.message}`);
 }
 
-/** Consume (single-use) a stored challenge, returning its payload if valid. */
-export async function consumeMfaChallenge(challenge: string, kind: 'registration' | 'authentication'): Promise<{ userId?: string; payload: Record<string, unknown> } | null> {
-  const { data } = await getSupabase()
+/**
+ * Consume (single-use) a stored challenge, returning its payload if valid.
+ * When expectedUserId is provided, binds consumption strictly to that user.
+ * When expectedUserId is omitted (passwordless login), requires user_id IS NULL.
+ */
+export async function consumeMfaChallenge(
+  challenge: string,
+  kind: 'registration' | 'authentication',
+  expectedUserId?: string,
+): Promise<{ userId?: string; payload: Record<string, unknown> } | null> {
+  let query = getSupabase()
     .from('mfa_challenges').delete()
     .eq('challenge', challenge).eq('kind', kind)
-    .gt('expires_at', new Date().toISOString())
-    .select().maybeSingle();
+    .gt('expires_at', new Date().toISOString());
+
+  query = expectedUserId ? query.eq('user_id', expectedUserId) : query.is('user_id', null);
+
+  const { data } = await query.select().maybeSingle();
   if (!data) return null;
   return { userId: data.user_id ?? undefined, payload: data.payload ?? {} };
 }

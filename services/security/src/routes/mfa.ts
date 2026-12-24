@@ -42,7 +42,7 @@ router.get('/mfa/status', async (req, res) => {
   const verifiedTotp = totp.filter((t) => t.verified);
   const primaryMethods = [
     ...verifiedTotp.map((t) => ({ type: 'totp', id: t.id, name: t.name, createdAt: t.createdAt })),
-    ...webauthn.map((c) => ({ type: 'webauthn', id: c.id, name: c.deviceLabel, createdAt: c.createdAt })),
+    ...webauthn.map((c) => ({ type: 'webauthn', id: c.id, name: c.deviceLabel, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt })),
   ];
 
   const hasPrimaryMfa = primaryMethods.length > 0;

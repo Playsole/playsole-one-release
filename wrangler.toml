@@ -17,3 +17,5 @@ crons = ["*/5 * * * *"]
 BASE_URL = "https://one.playsole.xyz"
 PUBLIC_ORIGIN = "https://one.playsole.xyz"
 OIDC_ISSUER = "https://one.playsole.xyz"
+MFA_RP_ID = "one.playsole.xyz"
+MFA_RP_ORIGIN = "https://one.playsole.xyz"

@@ -48,6 +48,7 @@ export interface DashboardMethod {
   id: string;
   name: string;
   createdAt: string;
+  lastUsedAt?: string;
 }
 
 export interface DeveloperApp {
@@ -212,12 +213,17 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
         ? `<form method="POST" action="/security/webauthn/${escapeHtml(method.id)}/remove" data-confirm="Remove this passkey?"><button type="submit" class="btn-island-danger btn-sm">Remove</button></form>`
         : '';
 
+    const addedPart = method.createdAt ? ` &middot; Added <time class="local-time" datetime="${escapeHtml(new Date(method.createdAt).toISOString())}">${escapeHtml(new Date(method.createdAt).toLocaleDateString())}</time>` : '';
+    const lastUsedPart = isWebAuthn && method.lastUsedAt
+      ? ` &middot; Last used <time class="local-time" datetime="${escapeHtml(new Date(method.lastUsedAt).toISOString())}">${escapeHtml(new Date(method.lastUsedAt).toLocaleDateString())}</time>`
+      : '';
+
     return `
       <div class="method-horizon-row">
         <div class="method-symbol">${icon}</div>
         <div class="method-details">
           <div class="method-title">${escapeHtml(typeLabel)}</div>
-          <div class="method-meta">${escapeHtml(method.name || '')}${method.createdAt ? ' &middot; Added ' + new Date(method.createdAt).toLocaleDateString() : ''}</div>
+          <div class="method-meta">${escapeHtml(method.name || '')}${addedPart}${lastUsedPart}</div>
         </div>
         <div class="method-action">${removeAction}</div>
       </div>`;
@@ -3076,7 +3082,10 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
   }
 
   async function post(url, body) {
-    var res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    var headers = { 'Content-Type': 'application/json' };
+    var csrf = getCsrfToken();
+    if (csrf) headers['x-csrf-token'] = csrf;
+    var res = await fetch(url, { method: 'POST', headers: headers, body: body ? JSON.stringify(body) : undefined });
     return res.json().catch(function() { return {}; });
   }
 
@@ -3166,7 +3175,8 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
       }
       window.location.href = '/dashboard?tab=security&message=' + encodeURIComponent('Passkey registered successfully.');
     } catch (err) {
-      await showAlert('Passkey Registration', err && err.message === 'NotAllowedError' ? 'Registration cancelled.' : (err.message || 'Something went wrong.'));
+      var isCancelled = err && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      await showAlert('Passkey Registration', isCancelled ? 'Registration cancelled.' : ((err && err.message) || 'Something went wrong.'));
     }
   }
 

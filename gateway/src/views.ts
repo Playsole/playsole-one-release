@@ -423,13 +423,20 @@ ${seo ? renderSeoHead(seo) : '<meta name="theme-color" content="#f8fafc">\n<titl
             <span class="input-icon-left">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
             </span>
-            <input type="email" id="email" name="email" class="pill-input" placeholder="you@example.com" required autofocus autocomplete="email">
+            <input type="email" id="email" name="email" class="pill-input" placeholder="you@example.com" required autofocus autocomplete="username webauthn">
           </div>
         </div>
         <button type="button" class="btn-pill-primary" id="toStep2Btn">
           <span>Continue</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>
         </button>
+        <div id="passkeySignInWrap" style="margin-top:10px;display:none;">
+          <button type="button" id="passkeySignInBtn" style="width:100%;height:42px;border-radius:9999px;background:transparent;color:var(--text-primary,#090d16);border:1px solid var(--border-color,rgba(203,213,225,0.9));font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;transition:all 150ms ease;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+            <span>Sign in with a Passkey</span>
+          </button>
+          <p id="passkeyErrorMsg" style="display:none;margin:8px 0 0;font-size:12.5px;color:#dc2626;text-align:center;"></p>
+        </div>
       </div>
 
       <!-- Step 2: Password -->
@@ -547,6 +554,116 @@ ${seo ? renderSeoHead(seo) : '<meta name="theme-color" content="#f8fafc">\n<titl
   }
 
   if (loginForm) loginForm.addEventListener('submit', function() { setLoading(loginBtn, 'Signing in...'); });
+
+  // Passwordless Passkey Sign-In (discoverable WebAuthn credentials + Conditional UI)
+  var passkeyWrap = document.getElementById('passkeySignInWrap');
+  var passkeyBtn = document.getElementById('passkeySignInBtn');
+  var passkeyErr = document.getElementById('passkeyErrorMsg');
+  var conditionalAbort = null;
+
+  function b64uDecode(s) {
+    var b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function b64uEncode(bytes) {
+    var bin = '';
+    bytes.forEach(function(b) { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  }
+  function showPasskeyErr(msg) {
+    if (!passkeyErr) return;
+    passkeyErr.textContent = msg;
+    passkeyErr.style.display = msg ? 'block' : 'none';
+  }
+
+  async function runPasskeyLogin(isConditional) {
+    if (!isConditional) {
+      showPasskeyErr('');
+      if (conditionalAbort) { try { conditionalAbort.abort(); } catch (_) {} conditionalAbort = null; }
+      if (passkeyBtn) { passkeyBtn.disabled = true; passkeyBtn.style.opacity = '0.7'; }
+    }
+    try {
+      var optRes = await fetch('/api/auth/passkey/options', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      var options = await optRes.json();
+      if (!optRes.ok || options.error || !options.challenge) {
+        if (!isConditional) showPasskeyErr(options.error_description || 'Could not start passkey sign-in.');
+        return;
+      }
+      var publicKey = {
+        challenge: b64uDecode(options.challenge),
+        timeout: options.timeout || 60000,
+        userVerification: options.userVerification || 'required',
+      };
+      if (options.rpId) publicKey.rpId = options.rpId;
+
+      var getArgs = { publicKey: publicKey };
+      if (isConditional) {
+        conditionalAbort = new AbortController();
+        getArgs.mediation = 'conditional';
+        getArgs.signal = conditionalAbort.signal;
+      }
+
+      var assertion = await navigator.credentials.get(getArgs);
+      if (!assertion) return;
+
+      var returnToInput = loginForm && loginForm.querySelector('input[name="return_to"]');
+      var pendingInput = loginForm && loginForm.querySelector('input[name="pending_auth"]');
+      var verifyRes = await fetch('/api/auth/passkey/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          return_to: returnToInput ? returnToInput.value : '/dashboard',
+          pending_auth: pendingInput ? pendingInput.value : '',
+          response: {
+            id: assertion.id,
+            rawId: b64uEncode(new Uint8Array(assertion.rawId)),
+            type: 'public-key',
+            response: {
+              authenticatorData: b64uEncode(new Uint8Array(assertion.response.authenticatorData)),
+              clientDataJSON: b64uEncode(new Uint8Array(assertion.response.clientDataJSON)),
+              signature: b64uEncode(new Uint8Array(assertion.response.signature)),
+              userHandle: assertion.response.userHandle ? b64uEncode(new Uint8Array(assertion.response.userHandle)) : undefined,
+            },
+            clientExtensionResults: assertion.getClientExtensionResults ? assertion.getClientExtensionResults() : {},
+          },
+        }),
+      });
+      var result = await verifyRes.json();
+      if (!verifyRes.ok || !result.ok) {
+        showPasskeyErr(result.error_description || 'Passkey sign-in failed.');
+        return;
+      }
+      window.location.href = result.redirect || '/dashboard';
+    } catch (err) {
+      if (!isConditional) {
+        var cancelled = err && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+        if (!cancelled) showPasskeyErr((err && err.message) || 'Passkey sign-in failed.');
+      }
+    } finally {
+      if (!isConditional && passkeyBtn) {
+        passkeyBtn.disabled = false;
+        passkeyBtn.style.opacity = '1';
+      }
+    }
+  }
+
+  if (window.PublicKeyCredential && navigator.credentials && passkeyWrap && passkeyBtn) {
+    passkeyWrap.style.display = 'block';
+    passkeyBtn.addEventListener('click', function() { runPasskeyLogin(false); });
+    if (typeof PublicKeyCredential.isConditionalMediationAvailable === 'function') {
+      PublicKeyCredential.isConditionalMediationAvailable().then(function(avail) {
+        if (avail) runPasskeyLogin(true);
+      }).catch(function() {});
+    }
+  }
 
   window.addEventListener('pageshow', function(e) {
     if (e.persisted) {
@@ -2475,7 +2592,8 @@ export function mfaChallengePage(
       if (!result.ok) throw new Error(result.error_description || 'Passkey verification failed.');
       window.location.href = result.redirect || '/profile';
     } catch (err) {
-      const msg = err && err.message === 'NotAllowedError' ? 'Passkey cancelled.' : (err.message || 'Something went wrong.');
+      const cancelled = err && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      const msg = cancelled ? 'Passkey cancelled.' : ((err && err.message) || 'Something went wrong.');
       showError(msg);
       if (btn) {
         btn.disabled = false;
@@ -2970,8 +3088,16 @@ export function securityPage(
     });
   });
 
+  function getCsrfToken() {
+    const m = document.cookie.match(/(?:^|;\\s*)playsole_csrf=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
   async function post(url, body) {
-    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    const headers = { 'Content-Type': 'application/json' };
+    const csrf = getCsrfToken();
+    if (csrf) headers['x-csrf-token'] = csrf;
+    const res = await fetch(url, { method: 'POST', headers, body: body ? JSON.stringify(body) : undefined });
     return res.json().catch(() => ({}));
   }
 
@@ -3052,7 +3178,8 @@ export function securityPage(
       if (result.error) { await showAlert('Passkey registration', result.error_description || 'Passkey registration failed.'); return; }
       window.location.href = '/security?message=' + encodeURIComponent('Passkey added.');
     } catch (err) {
-      await showAlert('Passkey registration', err && err.message === 'NotAllowedError' ? 'Registration cancelled.' : (err.message || 'Something went wrong.'));
+      const isCancelled = err && (err.name === 'NotAllowedError' || err.name === 'AbortError');
+      await showAlert('Passkey registration', isCancelled ? 'Registration cancelled.' : ((err && err.message) || 'Something went wrong.'));
     }
   }
 
