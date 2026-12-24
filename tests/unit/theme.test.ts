@@ -35,8 +35,8 @@ describe('Dark mode and floating theme toggle', () => {
     expect(themeStyles).toContain('html.dark .integration-box');
     expect(themeStyles).toContain('html.dark .mobile-drawer');
 
-    const { landingPage } = await import('../../gateway/src/views');
-    const html = landingPage();
+    const { loginPage } = await import('../../gateway/src/views');
+    const html = loginPage('/dashboard');
     const themed = injectTheme(html);
     expect(themed).toContain('id="playsole-theme-styles"');
     expect(themed).toContain('id="playsoleThemeToggle"');

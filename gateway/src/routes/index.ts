@@ -1,10 +1,10 @@
 import express, { Router, Request, Response } from 'express';
 import http from 'node:http';
 import { config } from '../config';
-import { LLMS_TXT, LLMS_FULL_TXT, SECURITY_TXT, BASE_URL, LAST_MODIFIED_DATE } from '../seo';
+import { LLMS_TXT, LLMS_FULL_TXT, SECURITY_TXT, BASE_URL, LAST_MODIFIED_DATE, landingSeo } from '../seo';
 import { authRateLimit, tokenRateLimit, apiRateLimit } from '../middleware/rateLimit';
 import { internalSecretHeaders, getSupabase, getRedis, isRedisConfigured, dispatchToExpress, getInternalService, getHistoricalHealthMetrics, recordServiceHealthChecks } from '@playsole-one/shared';
-import { landingPage, developersPage, privacyPage, termsPage, statusPage } from '../views';
+import { loginPage, developersPage, privacyPage, termsPage, statusPage } from '../views';
 
 const router = Router();
 
@@ -283,7 +283,11 @@ router.get(['/site.webmanifest', '/manifest.json'], (_req, res) => {
 });
 
 router.get('/', (req, res) => {
-  res.send(landingPage(req.userId));
+  if (req.userId) {
+    res.redirect(302, '/dashboard');
+    return;
+  }
+  res.send(loginPage('/dashboard', undefined, undefined, undefined, landingSeo));
 });
 
 router.get('/developers', (req, res) => {
