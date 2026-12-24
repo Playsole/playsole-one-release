@@ -89,10 +89,10 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
     `;
   }).join('');
 
-  // 90-day history day-bars (each representing 1 day)
+  // 90-day history day-bars (89 days ago through today)
   const dayItems = historyMetrics?.dailyUptime && historyMetrics.dailyUptime.length > 0
     ? historyMetrics.dailyUptime
-    : Array.from({ length: 90 }, (_, i) => ({ dayNumber: 90 - i, dateStr: '', uptimePct: 100.0, hasIncident: false }));
+    : Array.from({ length: 90 }, (_, i) => ({ dayNumber: 89 - i, dateStr: '', uptimePct: 100.0, hasIncident: false }));
 
   const days = dayItems.map((d) => {
     const isDegraded = d.uptimePct < 99.0 && d.uptimePct >= 95.0;
@@ -1695,7 +1695,7 @@ ${renderSeoHead(statusSeo)}
           <span>Auto-Refresh: <strong id="autoRefreshStatus">ON</strong></span>
         </div>
 
-        <button class="btn-probe-refresh" id="probeRefreshBtn" onclick="runLiveProbe()">
+        <button class="btn-probe-refresh" id="probeRefreshBtn" onclick="runLiveProbe(true)">
           <svg class="refresh-spin-icon" id="refreshIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <polyline points="23 4 23 10 17 10"></polyline>
             <polyline points="1 20 1 14 7 14"></polyline>
@@ -1932,14 +1932,15 @@ ${renderSeoHead(statusSeo)}
       }
     });
 
-    async function runLiveProbe() {
+    async function runLiveProbe(forceFresh) {
       const btn = document.getElementById('probeRefreshBtn');
       const icon = document.getElementById('refreshIcon');
       icon.classList.add('spinning');
       btn.disabled = true;
 
       try {
-        const res = await fetch('/status?format=json', { headers: { 'Accept': 'application/json' } });
+        const url = forceFresh ? '/status?format=json&fresh=1' : '/status?format=json';
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
         if (res.ok) {
           const data = await res.json();
           if (data && data.checks) {
@@ -1961,9 +1962,16 @@ ${renderSeoHead(statusSeo)}
       let totalLatency = 0;
       let latencyCount = 0;
       let operationalCount = 0;
+      let hasDown = false;
+      let hasDegraded = false;
 
       checks.forEach(c => {
-        if (c.status === 'operational') operationalCount++;
+        const isOk = c.status === 'operational';
+        const isDegraded = c.status === 'degraded';
+        if (isOk) operationalCount++;
+        else if (isDegraded) hasDegraded = true;
+        else hasDown = true;
+
         if (typeof c.latencyMs === 'number') {
           totalLatency += c.latencyMs;
           latencyCount++;
@@ -1974,9 +1982,27 @@ ${renderSeoHead(statusSeo)}
           const latText = card.querySelector('.latency-text');
           if (latText && typeof c.latencyMs === 'number') {
             latText.innerText = c.latencyMs + ' ms';
+            latText.className = 'latency-text ' + (c.latencyMs < 60 ? 'lat-fast' : 'lat-normal');
+          }
+          const capsule = card.querySelector('.status-capsule');
+          if (capsule) {
+            capsule.className = 'status-capsule ' + (isOk ? 'capsule-success' : isDegraded ? 'capsule-warning' : 'capsule-danger');
+            const dot = capsule.querySelector('.status-dot-pulse');
+            if (dot) dot.style.background = isOk ? 'var(--success)' : isDegraded ? 'var(--warning)' : 'var(--danger)';
+            const labelSpan = capsule.querySelector('span:last-child');
+            if (labelSpan) labelSpan.innerText = isOk ? 'Operational' : isDegraded ? 'Degraded' : 'Down';
           }
         }
       });
+
+      const heroTitle = document.getElementById('heroStatusTitle');
+      if (heroTitle) {
+        heroTitle.innerText = hasDown
+          ? 'Service Disruption Detected'
+          : hasDegraded
+            ? 'Partial System Degradation'
+            : 'All Systems Operational';
+      }
 
       if (latencyCount > 0) {
         const avg = Math.round(totalLatency / latencyCount);

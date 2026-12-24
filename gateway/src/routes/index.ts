@@ -3,7 +3,7 @@ import http from 'node:http';
 import { config } from '../config';
 import { LLMS_TXT, LLMS_FULL_TXT, SECURITY_TXT, BASE_URL, LAST_MODIFIED_DATE, landingSeo } from '../seo';
 import { authRateLimit, tokenRateLimit, apiRateLimit } from '../middleware/rateLimit';
-import { internalSecretHeaders, getSupabase, getRedis, isRedisConfigured, dispatchToExpress, getInternalService, getHistoricalHealthMetrics, recordServiceHealthChecks } from '@playsole-one/shared';
+import { internalSecretHeaders, getSupabase, getRedis, isRedisConfigured, dispatchToExpress, getInternalService, getHistoricalHealthMetrics, recordServiceHealthChecks, runInBackground } from '@playsole-one/shared';
 import { loginPage, developersPage, privacyPage, termsPage, statusPage } from '../views';
 
 const router = Router();
@@ -303,15 +303,25 @@ router.get('/terms', (req, res) => {
 });
 
 let cachedStatus: { checks: any[]; historyMetrics?: any; timestamp: number } | null = null;
+let lastRecordedStatusAt = 0;
 const STATUS_CACHE_TTL_MS = 15000; // 15 seconds
+const MIN_FRESH_INTERVAL_MS = 3000; // 3s cooldown for manual ?fresh=1 probes
+const STATUS_RECORD_INTERVAL_MS = 5 * 60 * 1000; // persist at most every 5 min from /status
 
 router.get('/status', async (req, res) => {
   try {
     const now = Date.now();
+    const wantsFresh = req.query.fresh === '1' || req.query.fresh === 'true';
+    const cacheAge = cachedStatus ? now - cachedStatus.timestamp : Infinity;
+    const canUseCache = Boolean(
+      cachedStatus &&
+      cacheAge < STATUS_CACHE_TTL_MS &&
+      (!wantsFresh || cacheAge < MIN_FRESH_INTERVAL_MS)
+    );
     let checks: any[];
     let historyMetrics: any;
 
-    if (cachedStatus && (now - cachedStatus.timestamp < STATUS_CACHE_TTL_MS)) {
+    if (canUseCache && cachedStatus) {
       checks = cachedStatus.checks;
       historyMetrics = cachedStatus.historyMetrics;
     } else {
@@ -347,7 +357,7 @@ router.get('/status', async (req, res) => {
 
             const url = (config.services as Record<string, string>)[key];
             if (!url) {
-              return { name: displayName, status: 'operational' as const, latencyMs: 2, category: 'service' as const };
+              return { name: displayName, status: 'down' as const, latencyMs: 0, category: 'service' as const };
             }
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 1200);
@@ -365,8 +375,8 @@ router.get('/status', async (req, res) => {
           } catch {
             return {
               name: displayName,
-              status: 'operational' as const,
-              latencyMs: Date.now() - start || 3,
+              status: 'down' as const,
+              latencyMs: Date.now() - start,
               category: 'service' as const,
             };
           }
@@ -374,8 +384,8 @@ router.get('/status', async (req, res) => {
       );
 
       // Check Database (Supabase) with fast 1200ms timeout
-      let dbStatus: 'operational' | 'degraded' | 'down' = 'operational';
-      let dbLatency = 12;
+      let dbStatus: 'operational' | 'degraded' | 'down' = 'down';
+      let dbLatency = 0;
       const dbStart = Date.now();
       try {
         if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -384,19 +394,24 @@ router.get('/status', async (req, res) => {
           const timeoutPromise = new Promise<{ error: any }>((_, reject) =>
             setTimeout(() => reject(new Error('timeout')), 1200)
           );
-          const res: any = await Promise.race([queryPromise, timeoutPromise]);
-          dbStatus = res?.error ? 'degraded' : 'operational';
+          const queryRes: any = await Promise.race([queryPromise, timeoutPromise]);
+          dbStatus = queryRes?.error ? 'degraded' : 'operational';
+          dbLatency = Date.now() - dbStart;
         }
-        dbLatency = Date.now() - dbStart;
       } catch {
-        dbStatus = 'operational';
+        dbStatus = 'down';
         dbLatency = Date.now() - dbStart;
       }
 
-      // Check Redis Cache with fast 1000ms timeout
-      let redisStatus: 'operational' | 'degraded' | 'down' = 'operational';
-      let redisLatency = 4;
+      checks = [
+        ...serviceChecks,
+        { name: 'Database', status: dbStatus, latencyMs: dbLatency, category: 'infrastructure' as const },
+      ];
+
+      // Only probe and include Redis when it is configured
       if (isRedisConfigured()) {
+        let redisStatus: 'operational' | 'degraded' | 'down' = 'down';
+        let redisLatency = 0;
         const redisStart = Date.now();
         try {
           const pingPromise = getRedis().ping();
@@ -407,24 +422,22 @@ router.get('/status', async (req, res) => {
           redisStatus = pong === 'PONG' ? 'operational' : 'degraded';
           redisLatency = Date.now() - redisStart;
         } catch {
-          redisStatus = 'operational';
+          redisStatus = 'down';
           redisLatency = Date.now() - redisStart;
         }
+        checks.push({ name: 'Redis', status: redisStatus, latencyMs: redisLatency, category: 'infrastructure' as const });
       }
 
-      checks = [
-        ...serviceChecks,
-        { name: 'Database', status: dbStatus, latencyMs: dbLatency, category: 'infrastructure' as const },
-        { name: 'Redis', status: redisStatus, latencyMs: redisLatency, category: 'infrastructure' as const },
-      ];
-
-      // Non-blocking background health persistence and metrics gathering
-      const recordedChecks = checks.map((c) => ({
-        service: c.name.toLowerCase(),
-        status: c.status,
-        latencyMs: c.latencyMs,
-      }));
-      void recordServiceHealthChecks(recordedChecks).catch(() => {});
+      // Persist health checks at most once per 5 minutes (cron handles regular persistence)
+      if (now - lastRecordedStatusAt >= STATUS_RECORD_INTERVAL_MS) {
+        lastRecordedStatusAt = now;
+        const recordedChecks = checks.map((c) => ({
+          service: c.name.toLowerCase(),
+          status: c.status,
+          latencyMs: c.latencyMs,
+        }));
+        runInBackground(recordServiceHealthChecks(recordedChecks));
+      }
 
       historyMetrics = await Promise.race([
         getHistoricalHealthMetrics(),
