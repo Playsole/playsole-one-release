@@ -196,11 +196,16 @@ export default {
         });
       }
 
-      // Probe Redis Cache
+      // Probe Redis Cache + perform a lightweight keepalive write so Upstash
+      // never archives or deletes the database for inactivity.
       if (isRedisConfigured()) {
         const redisStart = Date.now();
         try {
-          const pong = await getRedis().ping();
+          const redis = getRedis();
+          const pong = await redis.ping();
+          if (pong === 'PONG') {
+            await redis.set('playsole:keepalive', String(Date.now()), { ex: 86400 }).catch(() => {});
+          }
           checks.push({
             service: 'redis',
             status: pong === 'PONG' ? 'operational' : 'degraded',

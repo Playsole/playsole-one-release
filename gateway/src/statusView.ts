@@ -89,14 +89,68 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
     `;
   }).join('');
 
+  // Build active live incidents for any currently down/degraded check not yet
+  // reflected in persisted history (prevents "No Incidents Reported" while a service is Down).
+  const persistedIncidents = historyMetrics?.incidents ?? [];
+  const todayDateStr = new Date().toISOString().split('T')[0];
+  const liveIncidents: Array<{
+    id: string;
+    service: string;
+    status: 'degraded' | 'down';
+    started_at: string;
+    resolved_at: null;
+    summary: string;
+  }> = [];
+
+  for (const c of checks) {
+    if (c.status === 'down' || c.status === 'degraded') {
+      const svcKey = c.name.toLowerCase();
+      const alreadyOpen = persistedIncidents.some(
+        (inc) => !inc.resolved_at && String(inc.service || '').toLowerCase() === svcKey
+      );
+      if (!alreadyOpen) {
+        liveIncidents.push({
+          id: `live-${svcKey}`,
+          service: svcKey,
+          status: c.status,
+          started_at: new Date().toISOString(),
+          resolved_at: null,
+          summary: `${c.name} is currently ${c.status === 'down' ? 'unreachable or failing health probes' : 'experiencing degraded performance'}.`,
+        });
+      }
+    }
+  }
+
+  const incidentsList = [...liveIncidents, ...persistedIncidents];
+
   // 90-day history day-bars (89 days ago through today)
-  const dayItems = historyMetrics?.dailyUptime && historyMetrics.dailyUptime.length > 0
+  const rawDayItems = historyMetrics?.dailyUptime && historyMetrics.dailyUptime.length > 0
     ? historyMetrics.dailyUptime
-    : Array.from({ length: 90 }, (_, i) => ({ dayNumber: 89 - i, dateStr: '', uptimePct: 100.0, hasIncident: false }));
+    : Array.from({ length: 90 }, (_, i) => {
+        const dayNumber = 89 - i;
+        const d = new Date();
+        d.setUTCDate(d.getUTCDate() - dayNumber);
+        return { dayNumber, dateStr: d.toISOString().split('T')[0], uptimePct: 100.0, hasIncident: false };
+      });
+
+  const hasLiveDown = checks.some((c) => c.status === 'down');
+  const hasLiveDegraded = checks.some((c) => c.status === 'degraded');
+
+  const dayItems = rawDayItems.map((d) => {
+    const isToday = d.dayNumber === 0 || d.dateStr === todayDateStr;
+    if (isToday && (hasLiveDown || hasLiveDegraded)) {
+      return {
+        ...d,
+        uptimePct: hasLiveDown ? Math.min(d.uptimePct, 94.9) : Math.min(d.uptimePct, 98.9),
+        hasIncident: true,
+      };
+    }
+    return d;
+  });
 
   const days = dayItems.map((d) => {
-    const isDegraded = d.uptimePct < 99.0 && d.uptimePct >= 95.0;
     const isDown = d.uptimePct < 95.0;
+    const isDegraded = !isDown && (d.uptimePct < 99.0 || d.hasIncident);
     const bgStyle = isDown ? 'background:var(--danger);' : isDegraded ? 'background:var(--warning);' : '';
     const label = d.dateStr ? `${d.dateStr}: ${d.uptimePct}% uptime` : `Day ${d.dayNumber} ago: ${d.uptimePct}% uptime`;
     const incidentTag = d.hasIncident ? ' (Incident logged - click to view)' : ' (Click to inspect)';
@@ -111,7 +165,6 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
     ? `${historyMetrics.sla30Day.toFixed(2)}%`
     : '99.99%';
 
-  const incidentsList = historyMetrics?.incidents ?? [];
   const incidentsHtml = incidentsList.length > 0
     ? `<div class="incident-list" style="display:flex; flex-direction:column; gap:12px; width:100%;">
         ${incidentsList.map((inc) => {
@@ -2002,6 +2055,18 @@ ${renderSeoHead(statusSeo)}
           : hasDegraded
             ? 'Partial System Degradation'
             : 'All Systems Operational';
+      }
+
+      // Sync today's rightmost 90-day bar color with live probe status
+      const todayTick = document.querySelector('#ticksContainer .day-tick[data-day="0"]');
+      if (todayTick) {
+        if (hasDown) {
+          todayTick.style.background = 'var(--danger)';
+          todayTick.setAttribute('data-incident', 'true');
+        } else if (hasDegraded) {
+          todayTick.style.background = 'var(--warning)';
+          todayTick.setAttribute('data-incident', 'true');
+        }
       }
 
       if (latencyCount > 0) {
