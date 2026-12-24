@@ -2579,7 +2579,17 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
                 </div>
 
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <button type="button" class="btn-island-secondary btn-sm" onclick="toggleEditRedirectUris('${escapeHtml(app.id)}')">Edit Callback URLs</button>
+                  <button
+                    type="button"
+                    class="btn-island-secondary btn-sm"
+                    data-app-id="${escapeHtml(app.id)}"
+                    data-app-name="${escapeHtml(app.appName)}"
+                    data-client-id="${escapeHtml(app.clientId)}"
+                    data-public-client="${app.publicClient ? 'true' : 'false'}"
+                    data-first-party="${app.firstParty ? 'true' : 'false'}"
+                    data-redirect-uris="${escapeHtml((app.redirectUris || []).join('\n'))}"
+                    onclick="openEditAppModal(this)"
+                  >Edit Application</button>
                   ${!app.publicClient ? `
                   <form method="POST" action="/developer/apps/${escapeHtml(app.id)}/rotate-secret" data-confirm="Rotate secret for &quot;${escapeHtml(app.appName)}&quot;? Any existing integration using the old secret will fail immediately until re-configured.">
                     <button type="submit" class="btn-island-secondary btn-sm">Rotate Secret</button>
@@ -2608,16 +2618,6 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
                       ? app.redirectUris.map((u) => `<code style="font-family:monospace;font-size:12px;background:#fff;padding:2px 8px;border:1px solid #cbd5e1;border-radius:6px;color:#334155;">${escapeHtml(u)}</code>`).join('')
                       : '<span style="font-size:12px;color:var(--text-muted);font-style:italic;">No redirect URIs configured</span>'}
                   </div>
-                  <form method="POST" action="/developer/apps/${escapeHtml(app.id)}/update" id="edit-uris-${escapeHtml(app.id)}" style="display:none;margin-top:10px;">
-                    <label for="textarea-uris-${escapeHtml(app.id)}" style="display:block;font-size:11px;font-weight:600;color:var(--text-muted);margin-bottom:6px;">
-                      One callback URL per line or comma-separated (HTTPS required for production; HTTP allowed for localhost)
-                    </label>
-                    <textarea id="textarea-uris-${escapeHtml(app.id)}" name="redirectUris" rows="3" required style="width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;font-family:monospace;font-size:12.5px;background:#fff;color:#0f172a;resize:vertical;">${escapeHtml((app.redirectUris || []).join('\n'))}</textarea>
-                    <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:8px;">
-                      <button type="button" class="btn-island-secondary btn-sm" onclick="toggleEditRedirectUris('${escapeHtml(app.id)}', false)">Cancel</button>
-                      <button type="submit" class="btn-island-primary btn-sm">Save Callback URLs</button>
-                    </div>
-                  </form>
                 </div>
               </div>
             </div>
@@ -2746,6 +2746,56 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
       <div class="flyout-footer island-modal-actions">
         <button type="button" class="btn-island-secondary" onclick="closeRegisterAppModal()">Cancel</button>
         <button type="submit" class="btn-island-primary" id="createAppSubmitBtn">Create Application</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Edit Application Right-Side Flyout -->
+<div class="island-modal-backdrop flyout-backdrop" id="editAppModal" role="dialog" aria-modal="true" aria-labelledby="editAppFlyoutTitle" onclick="if(event.target===this)closeEditAppModal()">
+  <div class="island-modal-card flyout-panel">
+    <div class="flyout-header">
+      <h3 id="editAppFlyoutTitle" style="margin:0;font-size:18px;">Edit Application</h3>
+      <button type="button" class="banner-close-btn" onclick="closeEditAppModal()" aria-label="Close">&times;</button>
+    </div>
+    <form method="POST" action="/developer/apps/placeholder/update" id="editAppForm" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+      <div class="flyout-body">
+        <p style="font-size:13px;color:var(--text-secondary);margin-bottom:20px;">
+          Update your application details and authorized callback URLs. Application type is locked after creation for security.
+        </p>
+        <div class="island-input-group">
+          <label for="editClientIdDisplay">Client Identifier</label>
+          <input type="text" id="editClientIdDisplay" disabled style="opacity:0.7;cursor:not-allowed;font-family:monospace;">
+        </div>
+        <div class="island-input-group">
+          <label for="editAppName">Application Name</label>
+          <input type="text" id="editAppName" name="appName" placeholder="e.g. My Awesome App" required maxlength="100">
+        </div>
+        <div class="island-input-group">
+          <label for="editClientTypeDisplay">Application Type (Locked)</label>
+          <input type="text" id="editClientTypeDisplay" disabled style="opacity:0.7;cursor:not-allowed;">
+          <p style="margin:6px 0 0;font-size:11.5px;color:var(--text-muted);">Application type cannot be changed after credentials are issued.</p>
+        </div>
+        <div class="island-input-group">
+          <label for="editRedirectUris">Authorized Redirect URIs (one per line or comma-separated)</label>
+          <textarea id="editRedirectUris" name="redirectUris" rows="4" placeholder="https://myapp.com/api/auth/callback&#10;myapp://auth/callback&#10;http://localhost:3000/callback" required style="width:100%;padding:10px 14px;border:1px solid var(--border-glass);border-radius:var(--radius-lg);font-family:monospace;font-size:13px;resize:vertical;"></textarea>
+        </div>
+
+        ${data.isDeveloperAdmin ? `
+        <input type="hidden" name="firstPartySubmitted" value="1">
+        <div class="island-input-group dev-first-party-box">
+          <label class="dev-first-party-label">
+            <input type="checkbox" id="editFirstParty" name="firstParty" value="true" style="width:18px;height:18px;accent-color:var(--brand);">
+            <span>First-Party Trusted Application</span>
+          </label>
+          <p class="dev-first-party-desc">
+            <strong>Developer Admin Privilege:</strong> Mark as internal Playsole ecosystem service. Bypasses user consent prompt during authorization.
+          </p>
+        </div>` : ''}
+      </div>
+      <div class="flyout-footer island-modal-actions">
+        <button type="button" class="btn-island-secondary" onclick="closeEditAppModal()">Cancel</button>
+        <button type="submit" class="btn-island-primary" id="editAppSubmitBtn">Save Changes</button>
       </div>
     </form>
   </div>
@@ -3339,10 +3389,77 @@ export function dashboardPage(data: DashboardData, opts: DashboardOptions = {}):
     }
   }
 
+  function openEditAppModal(btn) {
+    if (!btn) return;
+    var appId = btn.getAttribute('data-app-id') || '';
+    var appName = btn.getAttribute('data-app-name') || '';
+    var clientId = btn.getAttribute('data-client-id') || '';
+    var isPublic = btn.getAttribute('data-public-client') === 'true';
+    var isFirstParty = btn.getAttribute('data-first-party') === 'true';
+    var redirectUris = btn.getAttribute('data-redirect-uris') || '';
+
+    var form = document.getElementById('editAppForm');
+    if (form) form.action = '/developer/apps/' + encodeURIComponent(appId) + '/update';
+    var nameEl = document.getElementById('editAppName');
+    if (nameEl) nameEl.value = appName;
+    var cidEl = document.getElementById('editClientIdDisplay');
+    if (cidEl) cidEl.value = clientId;
+    var typeEl = document.getElementById('editClientTypeDisplay');
+    if (typeEl) {
+      typeEl.value = isPublic
+        ? 'Public Native / Mobile App (PKCE S256 only, no secret)'
+        : 'Confidential (Web / Backend — Client Secret + PKCE)';
+    }
+    var urisEl = document.getElementById('editRedirectUris');
+    if (urisEl) urisEl.value = redirectUris;
+    var fpEl = document.getElementById('editFirstParty');
+    if (fpEl) fpEl.checked = isFirstParty;
+
+    var submitBtn = document.getElementById('editAppSubmitBtn');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Save Changes';
+    }
+
+    var m = document.getElementById('editAppModal');
+    if (m) {
+      m.classList.add('open');
+      document.body.style.overflow = 'hidden';
+    }
+  }
+
+  function closeEditAppModal() {
+    var m = document.getElementById('editAppModal');
+    if (m) {
+      m.classList.remove('open');
+      document.body.style.overflow = '';
+    }
+  }
+
+  (function initEditAppForm() {
+    var form = document.getElementById('editAppForm');
+    if (!form) return;
+    var submitting = false;
+    form.addEventListener('submit', function(e) {
+      if (submitting) {
+        e.preventDefault();
+        return;
+      }
+      submitting = true;
+      var btn = document.getElementById('editAppSubmitBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+      }
+    });
+  })();
+
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
       var m = document.getElementById('registerAppModal');
       if (m && m.classList.contains('open')) closeRegisterAppModal();
+      var em = document.getElementById('editAppModal');
+      if (em && em.classList.contains('open')) closeEditAppModal();
     }
   });
 

@@ -2108,6 +2108,7 @@ router.post('/developer/apps/:id/rotate-secret', express.urlencoded({ extended: 
 
 router.post(
   ['/developer/apps/:id/update', '/developer/apps/:id/redirect-uris'],
+  apiRateLimit,
   express.urlencoded({ extended: false }),
   express.json(),
   verifyCsrf,
@@ -2119,19 +2120,38 @@ router.post(
 
     const clientDbId = req.params.id;
     try {
-      const redirectUrisRaw = req.body.redirectUris || '';
+      const redirectUrisRaw = req.body.redirectUris;
       const appNameInput = typeof req.body.appName === 'string' ? req.body.appName.trim() : '';
 
-      const redirectUris = (
-        typeof redirectUrisRaw === 'string' ? redirectUrisRaw.split(/[\r\n,]+/) : Array.isArray(redirectUrisRaw) ? redirectUrisRaw : []
-      )
-        .map((u: string) => String(u).trim())
-        .filter(Boolean);
+      if (appNameInput && appNameInput.length > 100) {
+        res.redirect(
+          302,
+          '/dashboard?tab=developer&error=' + encodeURIComponent('Application name must be 100 characters or fewer.')
+        );
+        return;
+      }
+
+      const rawUriList: string[] =
+        typeof redirectUrisRaw === 'string'
+          ? redirectUrisRaw.split(/[\r\n,]+/)
+          : Array.isArray(redirectUrisRaw)
+            ? redirectUrisRaw.map((u: unknown) => (typeof u === 'string' ? u : ''))
+            : [];
+
+      const redirectUris = Array.from(new Set(rawUriList.map((u) => u.trim()).filter(Boolean)));
 
       if (redirectUris.length === 0) {
         res.redirect(
           302,
           '/dashboard?tab=developer&error=' + encodeURIComponent('At least one Redirect URI is required.')
+        );
+        return;
+      }
+
+      if (redirectUris.length > MAX_REDIRECT_URIS_PER_APP) {
+        res.redirect(
+          302,
+          '/dashboard?tab=developer&error=' + encodeURIComponent(`You can register at most ${MAX_REDIRECT_URIS_PER_APP} Redirect URIs per application.`)
         );
         return;
       }
@@ -2152,7 +2172,7 @@ router.post(
 
       const { data: client, error: fetchErr } = await supabase
         .from('clients')
-        .select('id, client_id, app_name, owner_user_id')
+        .select('id, client_id, app_name, owner_user_id, first_party')
         .eq('id', clientDbId)
         .maybeSingle();
 
@@ -2170,11 +2190,17 @@ router.post(
         return;
       }
 
+      // Application Type (public_client) is intentionally immutable after creation.
       const updatePayload: Record<string, any> = {
         redirect_uris: redirectUris,
       };
       if (appNameInput) {
         updatePayload.app_name = appNameInput;
+      }
+      if (isDeveloperAdmin && (req.body.firstPartySubmitted === '1' || req.body.firstParty !== undefined)) {
+        updatePayload.first_party = Boolean(
+          req.body.firstParty === 'on' || req.body.firstParty === 'true' || req.body.firstParty === true
+        );
       }
 
       const { error: updateErr } = await supabase
@@ -2184,25 +2210,31 @@ router.post(
 
       if (updateErr) throw updateErr;
 
-      await audit({
+      firstPartyClientCache.delete(client.client_id);
+
+      runInBackground(audit({
         eventType: 'developer.client.updated',
         clientId: client.client_id,
         userId: req.userId,
         ipAddress: req.ip,
         userAgent: req.headers['user-agent'],
-        metadata: { redirectUris, appName: appNameInput || client.app_name },
-      });
+        metadata: {
+          redirectUris,
+          appName: appNameInput || client.app_name,
+          ...(updatePayload.first_party !== undefined ? { firstParty: updatePayload.first_party } : {}),
+        },
+      }));
 
       res.redirect(
         302,
         '/dashboard?tab=developer&message=' +
-          encodeURIComponent(`Callback URLs updated for "${appNameInput || client.app_name || client.client_id}".`)
+          encodeURIComponent(`Application "${appNameInput || client.app_name || client.client_id}" updated successfully.`)
       );
     } catch (err: any) {
       logger.error({ err, clientDbId }, 'POST /developer/apps/:id/update failed');
       res.redirect(
         302,
-        '/dashboard?tab=developer&error=' + encodeURIComponent(err.message || 'Failed to update callback URLs.')
+        '/dashboard?tab=developer&error=' + encodeURIComponent('Failed to update application. Please try again.')
       );
     }
   }
