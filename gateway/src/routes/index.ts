@@ -335,7 +335,17 @@ router.get('/status', async (req, res) => {
 
       const isInProcess = process.env.SERVICES_IN_PROCESS === 'true' || process.env.CLOUDFLARE_WORKER === 'true';
 
-      const serviceChecks = await Promise.all(
+      const withTimeout = <T>(promise: Promise<T>, ms: number, label: string): Promise<T> => {
+        let timer: ReturnType<typeof setTimeout>;
+        return Promise.race([
+          promise,
+          new Promise<T>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms);
+          }),
+        ]).finally(() => clearTimeout(timer!));
+      };
+
+      const serviceChecksPromise = Promise.all(
         serviceKeys.map(async (key) => {
           const start = Date.now();
           const displayName = key.charAt(0).toUpperCase() + key.slice(1);
@@ -360,7 +370,7 @@ router.get('/status', async (req, res) => {
               return { name: displayName, status: 'down' as const, latencyMs: 0, category: 'service' as const };
             }
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 1200);
+            const timer = setTimeout(() => controller.abort(), 3000);
             const probeRes = await globalThis.fetch(`${url}/health`, { signal: controller.signal });
             clearTimeout(timer);
             const data = (await probeRes.json().catch(() => ({}))) as any;
@@ -383,50 +393,58 @@ router.get('/status', async (req, res) => {
         })
       );
 
-      // Check Database (Supabase) with fast 1200ms timeout
-      let dbStatus: 'operational' | 'degraded' | 'down' = 'down';
-      let dbLatency = 0;
-      const dbStart = Date.now();
-      try {
-        if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
-          const client = getSupabase();
-          const queryPromise = client.from('schema_migrations').select('version').limit(1);
-          const timeoutPromise = new Promise<{ error: any }>((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), 1200)
-          );
-          const queryRes: any = await Promise.race([queryPromise, timeoutPromise]);
-          dbStatus = queryRes?.error ? 'degraded' : 'operational';
+      // Probe Database (Supabase), Redis, and 90-day history in parallel with 5s timeouts
+      // so cold TLS/PostgREST roundtrips never trigger false "Active Outage" alerts.
+      const dbCheckPromise = (async () => {
+        let dbStatus: 'operational' | 'degraded' | 'down' = 'down';
+        let dbLatency = 0;
+        const dbStart = Date.now();
+        try {
+          if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
+            const client = getSupabase();
+            const queryRes: any = await withTimeout(
+              Promise.resolve(client.from('schema_migrations').select('version').limit(1)),
+              5000,
+              'database'
+            );
+            dbStatus = queryRes?.error ? 'degraded' : 'operational';
+            dbLatency = Date.now() - dbStart;
+          }
+        } catch {
+          dbStatus = 'down';
           dbLatency = Date.now() - dbStart;
         }
-      } catch {
-        dbStatus = 'down';
-        dbLatency = Date.now() - dbStart;
-      }
+        return { name: 'Database', status: dbStatus, latencyMs: dbLatency, category: 'infrastructure' as const };
+      })();
 
-      checks = [
-        ...serviceChecks,
-        { name: 'Database', status: dbStatus, latencyMs: dbLatency, category: 'infrastructure' as const },
-      ];
+      const redisCheckPromise = isRedisConfigured()
+        ? (async () => {
+            let redisStatus: 'operational' | 'degraded' | 'down' = 'down';
+            let redisLatency = 0;
+            const redisStart = Date.now();
+            try {
+              const pong = await withTimeout(getRedis().ping(), 5000, 'redis');
+              redisStatus = pong === 'PONG' ? 'operational' : 'degraded';
+              redisLatency = Date.now() - redisStart;
+            } catch {
+              redisStatus = 'down';
+              redisLatency = Date.now() - redisStart;
+            }
+            return { name: 'Redis', status: redisStatus, latencyMs: redisLatency, category: 'infrastructure' as const };
+          })()
+        : Promise.resolve(null);
 
-      // Only probe and include Redis when it is configured
-      if (isRedisConfigured()) {
-        let redisStatus: 'operational' | 'degraded' | 'down' = 'down';
-        let redisLatency = 0;
-        const redisStart = Date.now();
-        try {
-          const pingPromise = getRedis().ping();
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('timeout')), 1000)
-          );
-          const pong = await Promise.race([pingPromise, timeoutPromise]);
-          redisStatus = pong === 'PONG' ? 'operational' : 'degraded';
-          redisLatency = Date.now() - redisStart;
-        } catch {
-          redisStatus = 'down';
-          redisLatency = Date.now() - redisStart;
-        }
-        checks.push({ name: 'Redis', status: redisStatus, latencyMs: redisLatency, category: 'infrastructure' as const });
-      }
+      const historyPromise = withTimeout(getHistoricalHealthMetrics(), 5000, 'history').catch(() => undefined);
+
+      const [serviceChecks, dbCheck, redisCheck, resolvedHistory] = await Promise.all([
+        serviceChecksPromise,
+        dbCheckPromise,
+        redisCheckPromise,
+        historyPromise,
+      ]);
+
+      checks = [...serviceChecks, dbCheck, ...(redisCheck ? [redisCheck] : [])];
+      historyMetrics = resolvedHistory;
 
       // Persist health checks at most once per 5 minutes (cron handles regular persistence)
       if (now - lastRecordedStatusAt >= STATUS_RECORD_INTERVAL_MS) {
@@ -438,11 +456,6 @@ router.get('/status', async (req, res) => {
         }));
         runInBackground(recordServiceHealthChecks(recordedChecks));
       }
-
-      historyMetrics = await Promise.race([
-        getHistoricalHealthMetrics(),
-        new Promise((resolve) => setTimeout(() => resolve(undefined), 1000)),
-      ]).catch(() => undefined);
 
       cachedStatus = { checks, historyMetrics, timestamp: now };
     }
