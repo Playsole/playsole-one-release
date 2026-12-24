@@ -882,10 +882,10 @@ router.get('/authorize', authRateLimit, async (req, res) => {
     }
 
     // Enforce the client's MFA policy and resolve first-party status in parallel.
-    // Only playsole-dev (local dev) or clients explicitly flagged first_party=true
-    // in the database may bypass user consent — never trust an unverified prefix.
+    // playsole-dev and playsole-* (reserved for Developer Admins on registration)
+    // plus any client explicitly flagged first_party=true in DB bypass user consent.
     const needsMfaCheck = !req.mfaPassed;
-    const prefixFirstParty = clientId === 'playsole-dev';
+    const prefixFirstParty = clientId === 'playsole-dev' || clientId.startsWith('playsole-');
 
     const [mfaRequired, isFirstParty] = await Promise.all([
       needsMfaCheck ? getClientMfaPolicy(req.userId, req.tenantId, clientId) : Promise.resolve(false),
@@ -1550,7 +1550,7 @@ async function getDeveloperAdminStatus(userId: string, userEmail?: string): Prom
 
   try {
     const supabase = getSupabase();
-    const { data: userRow } = await supabase
+    const { data: userRow, error: roleErr } = await supabase
       .from('users')
       .select('role, primary_email')
       .eq('id', userId)
@@ -1560,6 +1560,16 @@ async function getDeveloperAdminStatus(userId: string, userEmail?: string): Prom
       userRole = userRow.role || 'user';
       if (!email && userRow.primary_email) {
         email = userRow.primary_email.toLowerCase();
+      }
+    } else if (roleErr && !email) {
+      // Fallback if migration 017 (users.role column) has not been applied yet
+      const { data: fallbackRow } = await supabase
+        .from('users')
+        .select('primary_email')
+        .eq('id', userId)
+        .maybeSingle();
+      if (fallbackRow?.primary_email) {
+        email = fallbackRow.primary_email.toLowerCase();
       }
     }
   } catch (err) {
@@ -1590,7 +1600,10 @@ async function loadDashboardData(userId: string, tenantId: string | undefined, s
     return true;
   });
 
-  const { isDeveloperAdmin, role } = devAdminStatus;
+  const { isDeveloperAdmin, role } =
+    !devAdminStatus.isDeveloperAdmin && profile?.email
+      ? await getDeveloperAdminStatus(userId, profile.email)
+      : devAdminStatus;
   let developerApps: DeveloperApp[] = [];
 
   try {
