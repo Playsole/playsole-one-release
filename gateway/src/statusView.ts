@@ -81,9 +81,9 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
           </div>
         </div>
 
-        <!-- 90-day mini track -->
-        <div class="mini-uptime-track" title="90-day uptime: 100.0%">
-          <div class="uptime-track-bar"></div>
+        <!-- Service status mini bar -->
+        <div class="mini-uptime-track" title="${escapeHtml(s.name)} status: ${statusLabel}">
+          <div class="uptime-track-bar" style="background:${dotColor};"></div>
         </div>
       </div>
     `;
@@ -124,46 +124,55 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
   const incidentsList = [...liveIncidents, ...persistedIncidents];
 
   // 90-day history day-bars (89 days ago through today)
-  const rawDayItems = historyMetrics?.dailyUptime && historyMetrics.dailyUptime.length > 0
+  const dayItems = historyMetrics?.dailyUptime && historyMetrics.dailyUptime.length > 0
     ? historyMetrics.dailyUptime
     : Array.from({ length: 90 }, (_, i) => {
         const dayNumber = 89 - i;
         const d = new Date();
         d.setUTCDate(d.getUTCDate() - dayNumber);
-        return { dayNumber, dateStr: d.toISOString().split('T')[0], uptimePct: 100.0, hasIncident: false };
+        return { dayNumber, dateStr: d.toISOString().split('T')[0], uptimePct: null as number | null, hasIncident: false };
       });
 
   const hasLiveDown = checks.some((c) => c.status === 'down');
   const hasLiveDegraded = checks.some((c) => c.status === 'degraded');
 
-  const dayItems = rawDayItems.map((d) => {
-    const isToday = d.dayNumber === 0 || d.dateStr === todayDateStr;
-    if (isToday && (hasLiveDown || hasLiveDegraded)) {
-      return {
-        ...d,
-        uptimePct: hasLiveDown ? Math.min(d.uptimePct, 94.9) : Math.min(d.uptimePct, 98.9),
-        hasIncident: true,
-      };
-    }
-    return d;
-  });
-
   const days = dayItems.map((d) => {
-    const isDown = d.uptimePct < 95.0;
-    const isDegraded = !isDown && (d.uptimePct < 99.0 || d.hasIncident);
-    const bgStyle = isDown ? 'background:var(--danger);' : isDegraded ? 'background:var(--warning);' : '';
-    const label = d.dateStr ? `${d.dateStr}: ${d.uptimePct}% uptime` : `Day ${d.dayNumber} ago: ${d.uptimePct}% uptime`;
-    const incidentTag = d.hasIncident ? ' (Incident logged - click to view)' : ' (Click to inspect)';
-    return `<div class="day-tick" style="${bgStyle}" data-day="${d.dayNumber}" data-date="${d.dateStr}" data-uptime="${d.uptimePct}" data-incident="${d.hasIncident}" onclick="inspectDayTick(this)" role="button" tabindex="0" title="${escapeHtml(label + incidentTag)}"></div>`;
+    const isToday = d.dayNumber === 0 || d.dateStr === todayDateStr;
+    const liveStatus = isToday && hasLiveDown ? 'down' : isToday && hasLiveDegraded ? 'degraded' : '';
+    const hasData = typeof d.uptimePct === 'number';
+    const isDown = liveStatus === 'down' || (hasData && d.uptimePct! < 95.0);
+    const isDegraded = !isDown && (liveStatus === 'degraded' || (hasData && (d.uptimePct! < 99.0 || d.hasIncident)) || (!hasData && d.hasIncident));
+    const bgStyle = isDown
+      ? 'background:var(--danger);'
+      : isDegraded
+        ? 'background:var(--warning);'
+        : !hasData
+          ? 'background:var(--border-hover);opacity:0.55;'
+          : '';
+    const label = hasData
+      ? `${d.dateStr || `Day ${d.dayNumber} ago`}: ${d.uptimePct}% uptime`
+      : liveStatus === 'down'
+        ? `${d.dateStr || 'Today'}: Active outage detected`
+        : liveStatus === 'degraded'
+          ? `${d.dateStr || 'Today'}: Active degradation detected`
+          : `${d.dateStr || `Day ${d.dayNumber} ago`}: No data`;
+    const incidentTag = d.hasIncident || liveStatus ? ' (Incident logged - click to view)' : ' (Click to inspect)';
+    const uptimeAttr = hasData ? String(d.uptimePct) : '';
+    return `<div class="day-tick" style="${bgStyle}" data-day="${d.dayNumber}" data-date="${d.dateStr}" data-uptime="${uptimeAttr}" data-live-status="${liveStatus}" data-incident="${d.hasIncident || Boolean(liveStatus)}" onclick="inspectDayTick(this)" role="button" tabindex="0" title="${escapeHtml(label + incidentTag)}"></div>`;
   }).join('');
 
-  const overall90DayPct = dayItems.length > 0
-    ? (dayItems.reduce((acc, curr) => acc + curr.uptimePct, 0) / dayItems.length).toFixed(1)
-    : '100.0';
+  const monitoredDays = dayItems.filter((d): d is typeof d & { uptimePct: number } => typeof d.uptimePct === 'number');
+  const overall90DayNum = typeof historyMetrics?.uptime90Day === 'number'
+    ? historyMetrics.uptime90Day
+    : monitoredDays.length > 0
+      ? monitoredDays.reduce((acc, curr) => acc + curr.uptimePct, 0) / monitoredDays.length
+      : 100.0;
+  const overall90DayPct = overall90DayNum.toFixed(2);
+  const overall90DayColor = overall90DayNum < 95.0 ? 'var(--danger)' : overall90DayNum < 99.0 ? 'var(--warning)' : 'var(--success)';
 
-  const sla30Display = typeof historyMetrics?.sla30Day === 'number'
-    ? `${historyMetrics.sla30Day.toFixed(2)}%`
-    : '99.99%';
+  const sla30Num = typeof historyMetrics?.sla30Day === 'number' ? historyMetrics.sla30Day : 100.0;
+  const sla30Display = `${sla30Num.toFixed(2)}%`;
+  const sla30Color = sla30Num < 95.0 ? 'var(--danger)' : sla30Num < 99.0 ? 'var(--warning)' : 'var(--success)';
 
   const incidentsHtml = incidentsList.length > 0
     ? `<div class="incident-list" style="display:flex; flex-direction:column; gap:12px; width:100%;">
@@ -1711,7 +1720,7 @@ ${renderSeoHead(statusSeo)}
       <div class="hero-telemetry-side">
         <div class="telemetry-tile">
           <span class="telemetry-title">30-Day SLA Uptime</span>
-          <span class="telemetry-val" id="telemetrySlaUptime" style="color:var(--success)">${sla30Display}</span>
+          <span class="telemetry-val" id="telemetrySlaUptime" style="color:${sla30Color}">${sla30Display}</span>
           <span class="telemetry-sub">Enterprise SLA</span>
         </div>
 
@@ -1785,9 +1794,9 @@ ${renderSeoHead(statusSeo)}
           <div class="card-head-row">
             <h3 class="card-title">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-              <span>90-Day Reliability</span>
+              <span>90-Day Uptime</span>
             </h3>
-            <span style="font-size:12px; font-weight:700; color:var(--success);">${overall90DayPct}%</span>
+            <span id="telemetry90DayUptime" style="font-size:12px; font-weight:700; color:${overall90DayColor};">${overall90DayPct}%</span>
           </div>
 
           <div class="uptime-visual-box">
@@ -1796,7 +1805,7 @@ ${renderSeoHead(statusSeo)}
             </div>
             <div class="uptime-legend-row">
               <span>90 days ago</span>
-              <span>${overall90DayPct}% uptime</span>
+              <span id="uptime90DayLegend">${overall90DayPct}% uptime</span>
               <span>Today</span>
             </div>
 
@@ -1902,7 +1911,10 @@ ${renderSeoHead(statusSeo)}
 
       const dateStr = elem.getAttribute('data-date') || '';
       const dayNum = elem.getAttribute('data-day') || '';
-      const uptime = parseFloat(elem.getAttribute('data-uptime') || '100');
+      const rawUptime = elem.getAttribute('data-uptime');
+      const liveStatus = elem.getAttribute('data-live-status') || '';
+      const hasData = rawUptime !== null && rawUptime !== '' && !isNaN(parseFloat(rawUptime));
+      const uptime = hasData ? parseFloat(rawUptime) : null;
 
       const inspector = document.getElementById('dayIncidentInspector');
       if (!inspector) return;
@@ -1920,11 +1932,12 @@ ${renderSeoHead(statusSeo)}
         formattedDate = 'Day ' + dayNum + ' ago';
       }
 
-      const isDown = uptime < 95.0;
-      const isDegraded = uptime < 99.0 && !isDown;
-      const dotColor = isDown ? 'var(--danger)' : isDegraded ? 'var(--warning)' : 'var(--success)';
-      const badgeClass = isDown ? 'capsule-danger' : isDegraded ? 'capsule-warning' : 'capsule-success';
-      const statusLabel = isDown ? 'Major Outage' : isDegraded ? 'Degraded Performance' : 'Operational';
+      const isDown = liveStatus === 'down' || (hasData && uptime < 95.0);
+      const isDegraded = !isDown && (liveStatus === 'degraded' || (hasData && uptime < 99.0));
+      const dotColor = isDown ? 'var(--danger)' : isDegraded ? 'var(--warning)' : hasData ? 'var(--success)' : 'var(--text-muted)';
+      const badgeClass = isDown ? 'capsule-danger' : isDegraded ? 'capsule-warning' : hasData ? 'capsule-success' : '';
+      const statusLabel = isDown ? 'Major Outage' : isDegraded ? 'Degraded Performance' : hasData ? 'Operational' : 'No Data';
+      const uptimeBadgeText = hasData ? (uptime + '% Uptime') : (liveStatus ? 'Live Probe' : 'No Data');
 
       let contentHtml = '';
       if (matchingIncidents.length > 0) {
@@ -1949,14 +1962,21 @@ ${renderSeoHead(statusSeo)}
         contentHtml = \`
           <div class="day-inspector-incident-item">
             <div class="day-inspector-item-title">Automated Probe Degradation</div>
-            <p class="day-inspector-item-desc">Synthetic edge health probes detected intermittent response delays during this period (uptime: \${uptime}%).</p>
+            <p class="day-inspector-item-desc">Synthetic edge health probes detected service disruption during this period\${hasData ? ' (uptime: ' + uptime + '%)' : ''}.</p>
+          </div>
+        \`;
+      } else if (!hasData) {
+        contentHtml = \`
+          <div style="font-size:11.5px; color:var(--text-muted); display:flex; align-items:center; gap:6px; padding:2px 0;">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <span>No synthetic probe data was recorded for this date.</span>
           </div>
         \`;
       } else {
         contentHtml = \`
           <div style="font-size:11.5px; color:var(--text-secondary); display:flex; align-items:center; gap:6px; padding:2px 0;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-            <span>Zero incidents recorded. All 5 federated microservices and clusters operated with \${uptime}% uptime.</span>
+            <span>Zero incidents recorded. All monitored services and infrastructure operated with \${uptime}% uptime.</span>
           </div>
         \`;
       }
@@ -1969,7 +1989,7 @@ ${renderSeoHead(statusSeo)}
               <span>\${formattedDate}</span>
             </div>
             <div style="display:flex; align-items:center; gap:6px;">
-              <span style="font-family:'JetBrains Mono',monospace; font-size:11.5px; font-weight:600; color:\${dotColor};">\${uptime}% Uptime</span>
+              <span style="font-family:'JetBrains Mono',monospace; font-size:11.5px; font-weight:600; color:\${dotColor};">\${uptimeBadgeText}</span>
               <span class="day-inspector-badge \${badgeClass}">\${statusLabel}</span>
             </div>
           </div>
@@ -2080,7 +2100,21 @@ ${renderSeoHead(statusSeo)}
 
       if (historyMetrics && typeof historyMetrics.sla30Day === 'number') {
         const slaElem = document.getElementById('telemetrySlaUptime');
-        if (slaElem) slaElem.innerText = historyMetrics.sla30Day.toFixed(2) + '%';
+        if (slaElem) {
+          slaElem.innerText = historyMetrics.sla30Day.toFixed(2) + '%';
+          slaElem.style.color = historyMetrics.sla30Day < 95 ? 'var(--danger)' : historyMetrics.sla30Day < 99 ? 'var(--warning)' : 'var(--success)';
+        }
+      }
+
+      if (historyMetrics && typeof historyMetrics.uptime90Day === 'number') {
+        const pctText = historyMetrics.uptime90Day.toFixed(2) + '%';
+        const u90Elem = document.getElementById('telemetry90DayUptime');
+        if (u90Elem) {
+          u90Elem.innerText = pctText;
+          u90Elem.style.color = historyMetrics.uptime90Day < 95 ? 'var(--danger)' : historyMetrics.uptime90Day < 99 ? 'var(--warning)' : 'var(--success)';
+        }
+        const legendElem = document.getElementById('uptime90DayLegend');
+        if (legendElem) legendElem.innerText = pctText + ' uptime';
       }
 
       if (historyMetrics && Array.isArray(historyMetrics.incidents)) {

@@ -22,13 +22,14 @@ export interface ServiceIncidentRecord {
 export interface DayUptime {
   dayNumber: number; // 89 down to 0 (0 = today)
   dateStr: string;
-  uptimePct: number;
+  uptimePct: number | null; // null when no probes were recorded on that day
   hasIncident: boolean;
 }
 
 export interface HealthHistoryMetrics {
   dailyUptime: DayUptime[];
   sla30Day: number;
+  uptime90Day: number;
   incidents: ServiceIncidentRecord[];
   totalIncidentsCount: number;
 }
@@ -121,7 +122,8 @@ export async function recordServiceHealthChecks(checks: RecordedHealthCheck[]): 
  * response cap never truncates 90-day uptime or 30-day SLA calculations.
  */
 export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics> {
-  // Include today (dayNumber = 0) through 89 days ago (90 days total)
+  // Include today (dayNumber = 0) through 89 days ago (90 days total).
+  // Default uptimePct to null ("No data") so unmonitored days are never padded as 100%.
   const defaultHistory: DayUptime[] = Array.from({ length: 90 }, (_, i) => {
     const dayNumber = 89 - i;
     const d = new Date();
@@ -129,7 +131,7 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
     return {
       dayNumber,
       dateStr: d.toISOString().split('T')[0],
-      uptimePct: 100.0,
+      uptimePct: null,
       hasIncident: false,
     };
   });
@@ -137,6 +139,7 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
   const fallback: HealthHistoryMetrics = {
     dailyUptime: defaultHistory,
     sla30Day: 100.0,
+    uptime90Day: 100.0,
     incidents: [],
     totalIncidentsCount: 0,
   };
@@ -147,10 +150,23 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
 
   try {
     const client = getSupabase();
-    const ninetyDaysAgo = new Date(Date.now() - 90 * 86400 * 1000).toISOString();
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
+    const now = new Date();
+    const ninetyDaysAgo = new Date(now.getTime() - 90 * 86400 * 1000).toISOString();
+    const thirtyDaysAgo = new Date(now.getTime() - 30 * 86400 * 1000).toISOString();
+    const todayDateStr = now.toISOString().split('T')[0];
+    const todayStartIso = `${todayDateStr}T00:00:00.000Z`;
 
-    const [incidentsRes, nonOp90dRes, total30dRes, nonOp30dRes] = await Promise.all([
+    const [
+      incidentsRes,
+      earliestRes,
+      total30dRes,
+      nonOp30dRes,
+      total90dRes,
+      nonOp90dCountRes,
+      todayTotalRes,
+      todayNonOpRes,
+      nonOp90dPage0,
+    ] = await Promise.all([
       client
         .from('service_incidents')
         .select('*')
@@ -159,11 +175,10 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
         .limit(100),
       client
         .from('service_health_checks')
-        .select('status, checked_at')
+        .select('checked_at')
         .gte('checked_at', ninetyDaysAgo)
-        .neq('status', 'operational')
-        .order('checked_at', { ascending: false })
-        .limit(5000),
+        .order('checked_at', { ascending: true })
+        .limit(1),
       client
         .from('service_health_checks')
         .select('id', { count: 'exact', head: true })
@@ -173,6 +188,31 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
         .select('id', { count: 'exact', head: true })
         .gte('checked_at', thirtyDaysAgo)
         .neq('status', 'operational'),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', ninetyDaysAgo),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', ninetyDaysAgo)
+        .neq('status', 'operational'),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', todayStartIso),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', todayStartIso)
+        .neq('status', 'operational'),
+      client
+        .from('service_health_checks')
+        .select('checked_at')
+        .gte('checked_at', ninetyDaysAgo)
+        .neq('status', 'operational')
+        .order('checked_at', { ascending: false })
+        .range(0, 999),
     ]);
 
     const incidents: ServiceIncidentRecord[] = (incidentsRes.data ?? []).map((r: any) => ({
@@ -184,7 +224,7 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
       summary: r.summary,
     }));
 
-    // Exact 30-day SLA from database counts (immune to 1,000-row pagination limits)
+    // Exact 30-day SLA and 90-day uptime from database counts (immune to pagination limits and unmonitored days)
     const total30d = total30dRes.count ?? 0;
     const nonOp30d = nonOp30dRes.count ?? 0;
     const sla30Day =
@@ -192,23 +232,92 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
         ? Number((Math.max(0, (total30d - nonOp30d) / total30d) * 100).toFixed(2))
         : 100.0;
 
-    // Count degraded/down probes per UTC day across the entire 90-day window
+    const total90d = total90dRes.count ?? 0;
+    const nonOp90d = nonOp90dCountRes.count ?? 0;
+    const uptime90Day =
+      total90d > 0
+        ? Number((Math.max(0, (total90d - nonOp90d) / total90d) * 100).toFixed(2))
+        : 100.0;
+
+    const todayTotal = todayTotalRes.count ?? 0;
+    const todayNonOp = todayNonOpRes.count ?? 0;
+
+    // If there are more than 1,000 non-operational checks in the 90-day window,
+    // paginate in parallel (up to 10,000 rows) so PostgREST's 1,000-row cap never drops older outages.
+    const nonOpRows: Array<{ checked_at: string }> = [...(nonOp90dPage0.data ?? [])];
+    if (nonOp90d > 1000 && nonOpRows.length === 1000) {
+      const maxRows = Math.min(nonOp90d, 10000);
+      const pagePromises = [];
+      for (let offset = 1000; offset < maxRows; offset += 1000) {
+        pagePromises.push(
+          client
+            .from('service_health_checks')
+            .select('checked_at')
+            .gte('checked_at', ninetyDaysAgo)
+            .neq('status', 'operational')
+            .order('checked_at', { ascending: false })
+            .range(offset, Math.min(offset + 999, maxRows - 1))
+        );
+      }
+      const extraPages = await Promise.all(pagePromises);
+      for (const page of extraPages) {
+        if (page.data) nonOpRows.push(...page.data);
+      }
+    }
+
+    // Count degraded/down probes per UTC day across the 90-day window
     const dailyFailures = new Map<string, number>();
-    for (const c of nonOp90dRes.data ?? []) {
+    for (const c of nonOpRows) {
       const dateKey = new Date(c.checked_at).toISOString().split('T')[0];
       dailyFailures.set(dateKey, (dailyFailures.get(dateKey) ?? 0) + 1);
     }
 
-    // Use observed average daily volume when available, bounded sensibly
-    const avgDailyVolume = total30d > 0 ? Math.max(20, Math.round(total30d / 30)) : EXPECTED_DAILY_PROBES;
+    const earliestCheckAt = earliestRes.data?.[0]?.checked_at
+      ? new Date(earliestRes.data[0].checked_at)
+      : null;
+    const earliestDateStr = earliestCheckAt ? earliestCheckAt.toISOString().split('T')[0] : null;
+
+    // Count how many past days (strictly before today) actually had monitoring active
+    const pastMonitoredDays = earliestDateStr
+      ? defaultHistory.filter((item) => item.dateStr >= earliestDateStr && item.dateStr < todayDateStr).length
+      : 0;
+    const pastTotal = Math.max(0, total90d - todayTotal);
+    const avgPastDailyVolume =
+      pastMonitoredDays > 0 && pastTotal > 0
+        ? Math.max(7, Math.round(pastTotal / pastMonitoredDays))
+        : EXPECTED_DAILY_PROBES;
 
     const dailyUptime: DayUptime[] = defaultHistory.map((item) => {
-      const failures = dailyFailures.get(item.dateStr) ?? 0;
       const dayHasIncident = incidents.some((inc) => inc.started_at.startsWith(item.dateStr));
-      if (failures === 0 && !dayHasIncident) {
-        return item;
+
+      // Today: exact count from DB
+      if (item.dateStr === todayDateStr) {
+        if (todayTotal === 0) {
+          return { ...item, uptimePct: null, hasIncident: dayHasIncident };
+        }
+        const pct = Number((Math.max(0, (todayTotal - todayNonOp) / todayTotal) * 100).toFixed(1));
+        return {
+          ...item,
+          uptimePct: pct,
+          hasIncident: pct < 99.0 || dayHasIncident,
+        };
       }
-      const denom = Math.max(avgDailyVolume, failures);
+
+      // Past day before monitoring started (or no checks recorded at all): No data
+      if (!earliestDateStr || item.dateStr < earliestDateStr) {
+        return { ...item, uptimePct: null, hasIncident: dayHasIncident };
+      }
+
+      const failures = dailyFailures.get(item.dateStr) ?? 0;
+      if (failures === 0) {
+        return {
+          ...item,
+          uptimePct: 100.0,
+          hasIncident: dayHasIncident,
+        };
+      }
+
+      const denom = Math.max(avgPastDailyVolume, failures);
       const pct = Number((Math.max(0, (denom - failures) / denom) * 100).toFixed(1));
       return {
         ...item,
@@ -220,6 +329,7 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
     return {
       dailyUptime,
       sla30Day,
+      uptime90Day,
       incidents,
       totalIncidentsCount: incidents.length,
     };
