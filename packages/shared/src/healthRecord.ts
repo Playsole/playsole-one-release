@@ -156,29 +156,16 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
     const todayDateStr = now.toISOString().split('T')[0];
     const todayStartIso = `${todayDateStr}T00:00:00.000Z`;
 
-    const [
-      incidentsRes,
-      earliestRes,
-      total30dRes,
-      nonOp30dRes,
-      total90dRes,
-      nonOp90dCountRes,
-      todayTotalRes,
-      todayNonOpRes,
-      nonOp90dPage0,
-    ] = await Promise.all([
+    // Fast path: use PostgreSQL RPC for exact per-day counts across all 90 days
+    // (immune to PostgREST row limits and accurately detects any gap day as "No data").
+    const [incidentsRes, rpcRes, total30dRes, nonOp30dRes, total90dRes, nonOp90dCountRes] = await Promise.all([
       client
         .from('service_incidents')
         .select('*')
         .gte('started_at', ninetyDaysAgo)
         .order('started_at', { ascending: false })
         .limit(100),
-      client
-        .from('service_health_checks')
-        .select('checked_at')
-        .gte('checked_at', ninetyDaysAgo)
-        .order('checked_at', { ascending: true })
-        .limit(1),
+      client.rpc('get_daily_health_summary', { days_back: 90 }),
       client
         .from('service_health_checks')
         .select('id', { count: 'exact', head: true })
@@ -197,22 +184,6 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
         .select('id', { count: 'exact', head: true })
         .gte('checked_at', ninetyDaysAgo)
         .neq('status', 'operational'),
-      client
-        .from('service_health_checks')
-        .select('id', { count: 'exact', head: true })
-        .gte('checked_at', todayStartIso),
-      client
-        .from('service_health_checks')
-        .select('id', { count: 'exact', head: true })
-        .gte('checked_at', todayStartIso)
-        .neq('status', 'operational'),
-      client
-        .from('service_health_checks')
-        .select('checked_at')
-        .gte('checked_at', ninetyDaysAgo)
-        .neq('status', 'operational')
-        .order('checked_at', { ascending: false })
-        .range(0, 999),
     ]);
 
     const incidents: ServiceIncidentRecord[] = (incidentsRes.data ?? []).map((r: any) => ({
@@ -238,6 +209,66 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
       total90d > 0
         ? Number((Math.max(0, (total90d - nonOp90d) / total90d) * 100).toFixed(2))
         : 100.0;
+
+    // If the RPC is deployed, build 100% exact per-day bars directly from Postgres aggregation
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      const byDay = new Map<string, { total: number; failed: number }>();
+      for (const row of rpcRes.data as Array<{ day_date: string; total_checks: number | string; failed_checks: number | string }>) {
+        const key = String(row.day_date).slice(0, 10);
+        byDay.set(key, {
+          total: Number(row.total_checks) || 0,
+          failed: Number(row.failed_checks) || 0,
+        });
+      }
+
+      const dailyUptime: DayUptime[] = defaultHistory.map((item) => {
+        const dayHasIncident = incidents.some((inc) => inc.started_at.startsWith(item.dateStr));
+        const stats = byDay.get(item.dateStr);
+        if (!stats || stats.total === 0) {
+          return { ...item, uptimePct: null, hasIncident: dayHasIncident };
+        }
+        const pct = Number((Math.max(0, (stats.total - stats.failed) / stats.total) * 100).toFixed(1));
+        return {
+          ...item,
+          uptimePct: pct,
+          hasIncident: pct < 99.0 || dayHasIncident,
+        };
+      });
+
+      return {
+        dailyUptime,
+        sla30Day,
+        uptime90Day,
+        incidents,
+        totalIncidentsCount: incidents.length,
+      };
+    }
+
+    // Fallback when RPC migration 012 is not yet applied
+    const [earliestRes, todayTotalRes, todayNonOpRes, nonOp90dPage0] = await Promise.all([
+      client
+        .from('service_health_checks')
+        .select('checked_at')
+        .gte('checked_at', ninetyDaysAgo)
+        .order('checked_at', { ascending: true })
+        .limit(1),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', todayStartIso),
+      client
+        .from('service_health_checks')
+        .select('id', { count: 'exact', head: true })
+        .gte('checked_at', todayStartIso)
+        .neq('status', 'operational'),
+      client
+        .from('service_health_checks')
+        .select('checked_at')
+        .gte('checked_at', ninetyDaysAgo)
+        .neq('status', 'operational')
+        .order('checked_at', { ascending: false })
+        .range(0, 999),
+    ]);
 
     const todayTotal = todayTotalRes.count ?? 0;
     const todayNonOp = todayNonOpRes.count ?? 0;

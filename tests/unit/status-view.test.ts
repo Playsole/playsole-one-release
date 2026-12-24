@@ -59,7 +59,7 @@ describe('Live System Status View (statusView.ts)', () => {
     expect(html).not.toContain('90-Day Reliability');
     expect(html).toContain('id="ticksContainer"');
     expect(html).toContain('class="ticks-container"');
-    expect(html).toContain('class="day-tick"');
+    expect(html).toContain('class="day-tick day-tick-nodata"');
     expect(html).toContain('id="dayIncidentInspector"');
     expect(html).toContain('Click any bar to inspect daily incident reports');
   });
@@ -93,6 +93,7 @@ describe('Live System Status View (statusView.ts)', () => {
 
     expect(html).toContain('id="telemetry90DayUptime" style="font-size:12px; font-weight:700; color:var(--danger);">85.71%</span>');
     expect(html).toContain('85.71% uptime');
+    expect(html).toContain('class="day-tick day-tick-nodata"');
     expect(html).toContain(': No data (Click to inspect)');
     expect(html).toContain(`data-date="${today}" data-uptime="85.7" data-live-status="down"`);
     expect(html).toContain('REDIS Service');

@@ -142,13 +142,13 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
     const hasData = typeof d.uptimePct === 'number';
     const isDown = liveStatus === 'down' || (hasData && d.uptimePct! < 95.0);
     const isDegraded = !isDown && (liveStatus === 'degraded' || (hasData && (d.uptimePct! < 99.0 || d.hasIncident)) || (!hasData && d.hasIncident));
+    const isNoData = !hasData && !isDown && !isDegraded;
     const bgStyle = isDown
       ? 'background:var(--danger);'
       : isDegraded
         ? 'background:var(--warning);'
-        : !hasData
-          ? 'background:var(--border-hover);opacity:0.55;'
-          : '';
+        : '';
+    const tickClass = isNoData ? 'day-tick day-tick-nodata' : 'day-tick';
     const label = hasData
       ? `${d.dateStr || `Day ${d.dayNumber} ago`}: ${d.uptimePct}% uptime`
       : liveStatus === 'down'
@@ -158,7 +158,7 @@ export function renderStatusPage(checks: ServiceCheck[], userId?: string, histor
           : `${d.dateStr || `Day ${d.dayNumber} ago`}: No data`;
     const incidentTag = d.hasIncident || liveStatus ? ' (Incident logged - click to view)' : ' (Click to inspect)';
     const uptimeAttr = hasData ? String(d.uptimePct) : '';
-    return `<div class="day-tick" style="${bgStyle}" data-day="${d.dayNumber}" data-date="${d.dateStr}" data-uptime="${uptimeAttr}" data-live-status="${liveStatus}" data-incident="${d.hasIncident || Boolean(liveStatus)}" onclick="inspectDayTick(this)" role="button" tabindex="0" title="${escapeHtml(label + incidentTag)}"></div>`;
+    return `<div class="${tickClass}" style="${bgStyle}" data-day="${d.dayNumber}" data-date="${d.dateStr}" data-uptime="${uptimeAttr}" data-live-status="${liveStatus}" data-incident="${d.hasIncident || Boolean(liveStatus)}" onclick="inspectDayTick(this)" role="button" tabindex="0" title="${escapeHtml(label + incidentTag)}"></div>`;
   }).join('');
 
   const monitoredDays = dayItems.filter((d): d is typeof d & { uptimePct: number } => typeof d.uptimePct === 'number');
@@ -913,6 +913,14 @@ ${renderSeoHead(statusSeo)}
       opacity: 0.85;
       outline: none;
       position: relative;
+    }
+    .day-tick.day-tick-nodata {
+      background: #cbd5e1;
+      opacity: 0.85;
+    }
+    [data-theme="dark"] .day-tick.day-tick-nodata {
+      background: #475569;
+      opacity: 0.75;
     }
     .day-tick:hover, .day-tick:focus-visible {
       opacity: 1;
