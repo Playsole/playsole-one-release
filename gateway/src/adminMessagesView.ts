@@ -712,6 +712,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   (function() {
     var allUsers = ${safeUsersJson};
     var segCounts = ${safeCountsJson};
+    var currentAdminInfo = ${JSON.stringify(data.currentAdmin).replace(/</g, '\\u003c')};
+    var previewBaseUrl = window.location.origin;
     var initialPreview = ${JSON.stringify(data.initialPreviewHtml).replace(/</g, '\\u003c')};
 
     var activeSeg = 'active';
@@ -956,8 +958,119 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       });
     });
 
-    // Live Preview
-    var previewTimer = null;
+    // Instant 0ms client-side branded email preview (mirrors adminMailer.ts 1:1)
+    var PREVIEW_PALETTES = {
+      blue:    { primary: '#0076FE', badgeBg: '#EFF6FF', badgeText: '#1D4ED8', calloutBg: '#F0F7FF', calloutBorder: '#0076FE' },
+      emerald: { primary: '#10B981', badgeBg: '#ECFDF5', badgeText: '#047857', calloutBg: '#ECFDF5', calloutBorder: '#10B981' },
+      amber:   { primary: '#D97706', badgeBg: '#FFFBEB', badgeText: '#B45309', calloutBg: '#FFFBEB', calloutBorder: '#F59E0B' },
+      rose:    { primary: '#E11D48', badgeBg: '#FFF1F2', badgeText: '#BE123C', calloutBg: '#FFF1F2', calloutBorder: '#E11D48' },
+      slate:   { primary: '#0F172A', badgeBg: '#F1F5F9', badgeText: '#334155', calloutBg: '#F8FAFC', calloutBorder: '#475569' }
+    };
+
+    function personalizePreview(str) {
+      var name = (currentAdminInfo && currentAdminInfo.displayName) || 'there';
+      var email = (currentAdminInfo && currentAdminInfo.email) || '';
+      return String(str || '').replace(new RegExp('\\{\\{\\s*name\\s*\\}\\}', 'gi'), name).replace(new RegExp('\\{\\{\\s*email\\s*\\}\\}', 'gi'), email);
+    }
+
+    function isSafeUrl(u) {
+      try {
+        var p = new URL(String(u || '').trim());
+        return p.protocol === 'https:' || p.protocol === 'http:' || p.protocol === 'mailto:';
+      } catch (_) { return false; }
+    }
+
+    function formatInlinePreview(escapedLine, primary) {
+      var out = escapedLine;
+      out = out.replace(new RegExp('\\[([^\\]]+)\\]\\(([^)]+)\\)', 'g'), function(_m, label, rawUrl) {
+        var unescaped = rawUrl.replace(/&amp;/g, '&').trim();
+        if (!isSafeUrl(unescaped)) return label;
+        return '<a href="' + esc(unescaped) + '" style="color:' + primary + ';text-decoration:underline;font-weight:500;" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+      });
+      out = out.replace(new RegExp('\`([^\`]+)\`', 'g'), '<code style="background:#F1F5F9;color:#0F172A;padding:2px 6px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;">$1</code>');
+      out = out.replace(new RegExp('\\*\\*([^*]+)\\*\\*', 'g'), '<strong style="color:#0F172A;font-weight:600;">$1</strong>');
+      out = out.replace(new RegExp('\\*([^*]+)\\*', 'g'), '<em>$1</em>');
+      return out;
+    }
+
+    function renderBodyPreviewHtml(rawBody, palette) {
+      var lines = String(rawBody || '').split('\\r\\n').join('\\n').split('\\n');
+      var blocks = [];
+      var i = 0;
+      while (i < lines.length) {
+        var trimmed = lines[i].trim();
+        if (!trimmed) { i++; continue; }
+        if (trimmed.indexOf('# ') === 0) {
+          blocks.push('<h2 style="margin:20px 0 10px;font-size:20px;line-height:1.3;font-weight:700;color:#0F172A;letter-spacing:-0.02em;">' + formatInlinePreview(esc(trimmed.slice(2).trim()), palette.primary) + '</h2>');
+          i++; continue;
+        }
+        if (trimmed.indexOf('## ') === 0) {
+          blocks.push('<h3 style="margin:18px 0 8px;font-size:16px;line-height:1.35;font-weight:700;color:#0F172A;">' + formatInlinePreview(esc(trimmed.slice(3).trim()), palette.primary) + '</h3>');
+          i++; continue;
+        }
+        if (trimmed === '---' || trimmed === '***') {
+          blocks.push('<hr style="border:none;border-top:1px solid #E2E8F0;margin:20px 0;">');
+          i++; continue;
+        }
+        if (trimmed.indexOf('> ') === 0) {
+          var qLines = [];
+          while (i < lines.length && lines[i].trim().indexOf('> ') === 0) {
+            qLines.push(formatInlinePreview(esc(lines[i].trim().slice(2).trim()), palette.primary));
+            i++;
+          }
+          blocks.push('<div style="margin:16px 0;padding:14px 16px;background:' + palette.calloutBg + ';border-left:3px solid ' + palette.calloutBorder + ';border-radius:0 8px 8px 0;font-size:14px;line-height:1.6;color:#1E293B;">' + qLines.join('<br>') + '</div>');
+          continue;
+        }
+        if (trimmed.indexOf('- ') === 0 || trimmed.indexOf('* ') === 0) {
+          var items = [];
+          while (i < lines.length && (lines[i].trim().indexOf('- ') === 0 || lines[i].trim().indexOf('* ') === 0)) {
+            items.push('<li style="margin:0 0 6px;color:#334155;">' + formatInlinePreview(esc(lines[i].trim().slice(2).trim()), palette.primary) + '</li>');
+            i++;
+          }
+          blocks.push('<ul style="margin:12px 0 16px;padding-left:20px;font-size:15px;line-height:1.65;">' + items.join('') + '</ul>');
+          continue;
+        }
+        var pLines = [];
+        while (i < lines.length) {
+          var t = lines[i].trim();
+          if (!t || t.indexOf('# ') === 0 || t.indexOf('## ') === 0 || t.indexOf('> ') === 0 || t.indexOf('- ') === 0 || t.indexOf('* ') === 0 || t === '---' || t === '***') break;
+          pLines.push(formatInlinePreview(esc(t), palette.primary));
+          i++;
+        }
+        blocks.push('<p style="margin:0 0 14px;font-size:15px;line-height:1.68;color:#334155;">' + pLines.join('<br>') + '</p>');
+      }
+      return blocks.join('\\n');
+    }
+
+    function renderLivePreviewHtml(p) {
+      var palette = PREVIEW_PALETTES[p.accent] || PREVIEW_PALETTES.blue;
+      var subject = personalizePreview(p.subject || 'Message from Playsole One');
+      var badge = p.badge ? personalizePreview(p.badge) : '';
+      var headline = p.headline ? personalizePreview(p.headline) : '';
+      var bodyHtml = renderBodyPreviewHtml(personalizePreview(p.body || ''), palette);
+      var hasCta = Boolean(p.ctaLabel && p.ctaUrl && isSafeUrl(p.ctaUrl));
+      var ctaHtml = hasCta
+        ? '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 8px;"><tr><td style="border-radius:9999px;background:' + palette.primary + ';"><a href="' + esc(p.ctaUrl) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:12px 26px;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;font-size:14px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:9999px;">' + esc(personalizePreview(p.ctaLabel)) + '</a></td></tr></table>'
+        : '';
+      var adminEmail = (currentAdminInfo && currentAdminInfo.email) ? ' (' + esc(currentAdminInfo.email) + ')' : '';
+      return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>' + esc(subject) + '</title></head>'
+        + '<body style="margin:0;padding:0;background-color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">'
+        + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC;padding:28px 14px;"><tr><td align="center">'
+        + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(15,23,42,0.05);">'
+        + '<tr><td style="height:4px;background:' + palette.primary + ';font-size:0;line-height:0;">&nbsp;</td></tr>'
+        + '<tr><td style="padding:22px 28px 14px;border-bottom:1px solid #F1F5F9;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+        + '<td style="vertical-align:middle;"><img src="' + esc(previewBaseUrl) + '/logo.png" alt="Playsole One" width="26" height="26" style="vertical-align:middle;border-radius:6px;margin-right:10px;"><span style="font-size:16px;font-weight:700;color:#0F172A;vertical-align:middle;letter-spacing:-0.02em;">Playsole One</span></td>'
+        + (badge ? '<td align="right" style="vertical-align:middle;"><span style="display:inline-block;padding:4px 10px;border-radius:9999px;background:' + palette.badgeBg + ';color:' + palette.badgeText + ';font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">' + esc(badge) + '</span></td>' : '')
+        + '</tr></table></td></tr>'
+        + '<tr><td style="padding:26px 28px 22px;">'
+        + (headline ? '<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;color:#0F172A;letter-spacing:-0.025em;">' + esc(headline) + '</h1>' : '')
+        + bodyHtml + ctaHtml + '</td></tr>'
+        + '<tr><td style="padding:16px 28px 22px;background-color:#F8FAFC;border-top:1px solid #F1F5F9;">'
+        + '<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#64748B;">This message was sent by <strong>Playsole One</strong> regarding your account' + adminEmail + '.</p>'
+        + '<p style="margin:0;font-size:12px;line-height:1.5;color:#94A3B8;"><a href="' + esc(previewBaseUrl) + '/dashboard" style="color:#64748B;text-decoration:underline;">Account Dashboard</a> &nbsp;&bull;&nbsp; <a href="' + esc(previewBaseUrl) + '/security" style="color:#64748B;text-decoration:underline;">Security</a> &nbsp;&bull;&nbsp; <a href="' + esc(previewBaseUrl) + '/status" style="color:#64748B;text-decoration:underline;">System Status</a></p>'
+        + '</td></tr></table></td></tr></table></bo' + 'dy></ht' + 'ml>';
+    }
+
     function getPayload() {
       return {
         audience: activeSeg,
@@ -974,27 +1087,16 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       };
     }
 
-    async function refreshPreview() {
-      try {
-        var res = await fetch('/admin/messages/preview', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfToken() },
-          body: JSON.stringify(getPayload())
-        });
-        var data = await res.json();
-        if (data && data.html && previewFrame) {
-          previewFrame.srcdoc = data.html;
-        }
-      } catch (_) {}
-    }
-
     function schedulePreview() {
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(refreshPreview, 260);
+      if (!previewFrame) return;
+      previewFrame.srcdoc = renderLivePreviewHtml(getPayload());
     }
 
     [subjectEl, msgBadgeEl, preheaderEl, headlineEl, bodyEl, ctaLabelEl, ctaUrlEl].forEach(function(el) {
-      if (el) el.addEventListener('input', schedulePreview);
+      if (el) {
+        el.addEventListener('input', schedulePreview);
+        el.addEventListener('change', schedulePreview);
+      }
     });
 
     document.getElementById('vpDesktop').addEventListener('click', function() {
