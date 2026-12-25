@@ -94,9 +94,44 @@ describe('Admin Messages & Resend Email Beautifier', () => {
     expect(html).toContain("x-csrf-token");
 
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-    expect(scripts.length).toBeGreaterThan(0);
+    expect(scripts.length).toBeGreaterThan(1);
     for (const match of scripts) {
       expect(() => new Function(match[1])).not.toThrow();
     }
+
+    // Execute the composer script in a lightweight mock DOM and verify realtime preview updates on input
+    const els: Record<string, any> = {};
+    const mk = (id: string) => ({
+      id,
+      value: '',
+      srcdoc: '',
+      style: {},
+      textContent: '',
+      classList: { add() {}, remove() {}, toggle() {} },
+      setAttribute() {},
+      getAttribute() { return ''; },
+      addEventListener(ev: string, fn: Function) { (this as any)['on_' + ev] = fn; },
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+    });
+    const doc = {
+      cookie: '',
+      getElementById(id: string) { return els[id] || (els[id] = mk(id)); },
+      querySelectorAll() { return []; },
+      createElement() { return mk('el'); },
+    };
+    const win = { location: { origin: 'https://one.playsole.xyz' } };
+
+    new Function('document', 'window', scripts[1][1])(doc, win);
+    els.msgSubject.value = 'Live Test Subject';
+    els.msgHeadline.value = 'Hi {{name}}';
+    els.msgBody.value = 'Hello **World** and *italic* with [Link](https://one.playsole.xyz)';
+    els.msgBody.on_input();
+
+    expect(els.previewFrame.srcdoc).toContain('Hi Admin');
+    expect(els.previewFrame.srcdoc).toContain('<strong');
+    expect(els.previewFrame.srcdoc).toContain('World');
+    expect(els.previewFrame.srcdoc).toContain('<em>italic</em>');
+    expect(els.previewFrame.srcdoc).toContain('https://one.playsole.xyz');
   });
 });

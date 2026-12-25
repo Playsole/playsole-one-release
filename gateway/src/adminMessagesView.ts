@@ -970,7 +970,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     function personalizePreview(str) {
       var name = (currentAdminInfo && currentAdminInfo.displayName) || 'there';
       var email = (currentAdminInfo && currentAdminInfo.email) || '';
-      return String(str || '').replace(new RegExp('\\{\\{\\s*name\\s*\\}\\}', 'gi'), name).replace(new RegExp('\\{\\{\\s*email\\s*\\}\\}', 'gi'), email);
+      return String(str || '').replace(/\\{\\{\\s*name\\s*\\}\\}/gi, name).replace(/\\{\\{\\s*email\\s*\\}\\}/gi, email);
     }
 
     function isSafeUrl(u) {
@@ -982,14 +982,14 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
     function formatInlinePreview(escapedLine, primary) {
       var out = escapedLine;
-      out = out.replace(new RegExp('\\[([^\\]]+)\\]\\(([^)]+)\\)', 'g'), function(_m, label, rawUrl) {
+      out = out.replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, function(_m, label, rawUrl) {
         var unescaped = rawUrl.replace(/&amp;/g, '&').trim();
         if (!isSafeUrl(unescaped)) return label;
         return '<a href="' + esc(unescaped) + '" style="color:' + primary + ';text-decoration:underline;font-weight:500;" target="_blank" rel="noopener noreferrer">' + label + '</a>';
       });
-      out = out.replace(new RegExp('\`([^\`]+)\`', 'g'), '<code style="background:#F1F5F9;color:#0F172A;padding:2px 6px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;">$1</code>');
-      out = out.replace(new RegExp('\\*\\*([^*]+)\\*\\*', 'g'), '<strong style="color:#0F172A;font-weight:600;">$1</strong>');
-      out = out.replace(new RegExp('\\*([^*]+)\\*', 'g'), '<em>$1</em>');
+      out = out.replace(/\`([^\`]+)\`/g, '<code style="background:#F1F5F9;color:#0F172A;padding:2px 6px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;">$1</code>');
+      out = out.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong style="color:#0F172A;font-weight:600;">$1</strong>');
+      out = out.replace(/\\*([^*]+)\\*/g, '<em>$1</em>');
       return out;
     }
 
