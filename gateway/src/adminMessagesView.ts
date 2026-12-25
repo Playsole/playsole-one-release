@@ -139,6 +139,30 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   }
   .dock-link:hover { color: var(--text-primary); }
   .dock-link.active { background: var(--surface-card); color: var(--brand); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .dock-dd { position: relative; display: inline-flex; align-items: center; }
+  .dock-dd-caret { transition: transform 0.18s ease; opacity: 0.7; }
+  .dock-dd:hover .dock-dd-caret, .dock-dd:focus-within .dock-dd-caret { transform: rotate(180deg); opacity: 1; }
+  .dock-dd-menu {
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%) translateY(6px);
+    padding-top: 10px; opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease; z-index: 200; min-width: 196px;
+  }
+  .dock-dd:hover .dock-dd-menu, .dock-dd:focus-within .dock-dd-menu {
+    opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(-50%) translateY(0);
+  }
+  .dock-dd-panel {
+    background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(18px);
+    border: 1px solid var(--border-color); border-radius: 14px; padding: 6px;
+    box-shadow: 0 14px 36px -6px rgba(15, 23, 42, 0.14); display: flex; flex-direction: column; gap: 2px;
+  }
+  [data-theme="dark"] .dock-dd-panel { background: rgba(18, 18, 22, 0.96); border-color: rgba(255,255,255,0.12); }
+  .dock-dd-item {
+    display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
+    text-decoration: none; color: var(--text-secondary); font-size: 13px; font-weight: 600;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .dock-dd-item:hover { background: rgba(0,118,254,0.08); color: var(--text-primary); }
+  .dock-dd-item.active { background: rgba(0,118,254,0.12); color: var(--brand); }
   .dock-right { display: flex; align-items: center; gap: 8px; }
   .dock-back { text-decoration: none; font-size: 12px; font-weight: 600; color: var(--text-secondary); padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-color); }
   .dock-back:hover { color: var(--text-primary); }
@@ -301,10 +325,30 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       </a>
       <nav class="dock-nav">
         <a href="/admin?tab=users" class="dock-link">Users</a>
-        <a href="/admin?tab=clients" class="dock-link">OAuth Clients</a>
-        <a href="/admin?tab=tenants" class="dock-link">Tenants</a>
-        <a href="/admin?tab=audit-logs" class="dock-link">Audit Logs</a>
-        <a href="/admin/messages" class="dock-link active">Messages</a>
+        <div class="dock-dd">
+          <button type="button" class="dock-link" style="border:none;background:transparent;cursor:pointer;font-family:inherit;" aria-haspopup="true">
+            Platform
+            <svg class="dock-dd-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="dock-dd-menu" role="menu">
+            <div class="dock-dd-panel">
+              <a href="/admin?tab=clients" class="dock-dd-item" role="menuitem">OAuth Clients</a>
+              <a href="/admin?tab=tenants" class="dock-dd-item" role="menuitem">Tenants</a>
+            </div>
+          </div>
+        </div>
+        <div class="dock-dd">
+          <button type="button" class="dock-link active" style="border:none;cursor:pointer;font-family:inherit;" aria-haspopup="true">
+            Operations
+            <svg class="dock-dd-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <div class="dock-dd-menu" role="menu">
+            <div class="dock-dd-panel">
+              <a href="/admin/messages" class="dock-dd-item active" role="menuitem">Messages</a>
+              <a href="/admin?tab=audit-logs" class="dock-dd-item" role="menuitem">Audit Logs</a>
+            </div>
+          </div>
+        </div>
       </nav>
       <div class="dock-right">
         <a href="/admin" class="dock-back">&larr; Admin Home</a>
