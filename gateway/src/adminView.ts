@@ -1559,7 +1559,7 @@ export function adminDashboardPage(data: AdminDashboardData, opts: AdminDashboar
     <div style="display:flex; align-items:center; gap:10px;">
       <a href="/admin" class="dock-brand">
         <img src="/logo.png" alt="Playsole One" class="dock-brand-logo">
-        <span class="dock-brand-text">Playsole One <span class="dock-brand-badge">ADMIN STUDIO</span></span>
+        <span class="dock-brand-text">One <span class="dock-brand-badge">ADMIN STUDIO</span></span>
       </a>
       <span class="dock-mobile-active-chip" id="adminActiveTabChip">${initialAdminTabLabel}</span>
     </div>

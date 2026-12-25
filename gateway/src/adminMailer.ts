@@ -262,7 +262,7 @@ export function renderBrandedEmailHtml(input: AdminEmailTemplateInput, recipient
                 <tr>
                   <td style="vertical-align:middle;">
                     <img src="${escapeEmailHtml(baseUrl)}/logo.png" alt="Playsole One" width="26" height="26" style="vertical-align:middle;border-radius:6px;margin-right:10px;">
-                    <span style="font-size:16px;font-weight:700;color:#0F172A;vertical-align:middle;letter-spacing:-0.02em;">Playsole One</span>
+                    <span style="font-size:16px;font-weight:700;color:#0F172A;vertical-align:middle;letter-spacing:-0.02em;">One</span>
                   </td>
                   ${badge ? `<td align="right" style="vertical-align:middle;">
                     <span style="display:inline-block;padding:4px 10px;border-radius:9999px;background:${palette.badgeBg};color:${palette.badgeText};font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">${escapeEmailHtml(badge)}</span>

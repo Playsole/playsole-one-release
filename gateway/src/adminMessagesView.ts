@@ -474,7 +474,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     <div class="island-dock">
       <a href="/admin" class="dock-brand">
         <img src="/logo.png" alt="Playsole One" class="dock-brand-logo">
-        <span class="dock-brand-text">Playsole One <span class="dock-brand-badge">ADMIN STUDIO</span></span>
+        <span class="dock-brand-text">One <span class="dock-brand-badge">ADMIN STUDIO</span></span>
       </a>
 
       <div class="dock-nav-segment">
@@ -1127,7 +1127,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         + '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden;box-shadow:0 4px 20px rgba(15,23,42,0.05);">'
         + '<tr><td style="height:4px;background:' + palette.primary + ';font-size:0;line-height:0;">&nbsp;</td></tr>'
         + '<tr><td style="padding:22px 28px 14px;border-bottom:1px solid #F1F5F9;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-        + '<td style="vertical-align:middle;"><img src="' + esc(previewBaseUrl) + '/logo.png" alt="Playsole One" width="26" height="26" style="vertical-align:middle;border-radius:6px;margin-right:10px;"><span style="font-size:16px;font-weight:700;color:#0F172A;vertical-align:middle;letter-spacing:-0.02em;">Playsole One</span></td>'
+        + '<td style="vertical-align:middle;"><img src="' + esc(previewBaseUrl) + '/logo.png" alt="Playsole One" width="26" height="26" style="vertical-align:middle;border-radius:6px;margin-right:10px;"><span style="font-size:16px;font-weight:700;color:#0F172A;vertical-align:middle;letter-spacing:-0.02em;">One</span></td>'
         + (badge ? '<td align="right" style="vertical-align:middle;"><span style="display:inline-block;padding:4px 10px;border-radius:9999px;background:' + palette.badgeBg + ';color:' + palette.badgeText + ';font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;">' + esc(badge) + '</span></td>' : '')
         + '</tr></table></td></tr>'
         + '<tr><td style="padding:26px 28px 22px;">'
