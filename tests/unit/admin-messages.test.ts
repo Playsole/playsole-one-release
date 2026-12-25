@@ -124,10 +124,14 @@ describe('Admin Messages & Resend Email Beautifier', () => {
 
     new Function('document', 'window', scripts[1][1])(doc, win);
     els.msgSubject.value = 'Live Test Subject';
+    els.msgPreheader.value = 'Preview snippet for {{name}}';
     els.msgHeadline.value = 'Hi {{name}}';
     els.msgBody.value = 'Hello **World** and *italic* with [Link](https://one.playsole.xyz)';
     els.msgBody.on_input();
 
+    expect(els.inboxPreviewSubject.textContent).toBe('Live Test Subject');
+    expect(els.inboxPreviewPreheader.textContent).toBe('Preview snippet for Admin');
+    expect(els.sendRealBtn.textContent).toBe('Send to 2 Users');
     expect(els.previewFrame.srcdoc).toContain('Hi Admin');
     expect(els.previewFrame.srcdoc).toContain('<strong');
     expect(els.previewFrame.srcdoc).toContain('World');

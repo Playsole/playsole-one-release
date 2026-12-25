@@ -368,15 +368,38 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   .pill-err { background: rgba(239,68,68,0.12); color: #DC2626; }
   .hist-empty { font-size: 12.5px; color: var(--text-muted); padding: 10px 0; }
 
+  [data-theme="dark"], html.dark {
+    --bg-canvas: #000000;
+    --surface-island: rgba(18, 18, 22, 0.9);
+    --surface-card: #0A0A0D;
+    --surface-subtle: #141418;
+    --border-glass: rgba(255, 255, 255, 0.12);
+    --border-color: rgba(255, 255, 255, 0.12);
+    --text-primary: #F8FAFC;
+    --text-secondary: #94A3B8;
+    --text-muted: #64748B;
+    --danger-surface: rgba(239, 68, 68, 0.15);
+  }
   [data-theme="dark"] .island-dock { background: rgba(15, 15, 18, 0.9); border-color: rgba(255,255,255,0.12); }
   [data-theme="dark"] .dock-nav-segment { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
   [data-theme="dark"] .dock-btn.active { background: rgba(255,255,255,0.12); color: #60A5FA; }
   [data-theme="dark"] .dock-dropdown-panel { background: rgba(18, 18, 22, 0.96); border-color: rgba(255,255,255,0.12); box-shadow: 0 16px 40px -6px rgba(0,0,0,0.55); }
   [data-theme="dark"] .dock-user-capsule { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
-  [data-theme="dark"] .preview-stage { background: #18181B; }
+  [data-theme="dark"] .preview-stage { background: #141418; }
+  [data-theme="dark"] .seg-count { background: rgba(255,255,255,0.1); color: #CBD5E1; }
   [data-theme="dark"] .alert-warn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.35); color: #FDE68A; }
   [data-theme="dark"] .alert-ok { background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.35); color: #A7F3D0; }
   [data-theme="dark"] .alert-err { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35); color: #FECACA; }
+
+  /* Sticky preview card & Inbox meta header */
+  .preview-card { position: sticky; top: 96px; }
+  .inbox-meta-bar {
+    background: var(--bg-canvas); border: 1px solid var(--border-color); border-radius: var(--radius-md);
+    padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .inbox-meta-from { font-size: 11.5px; color: var(--text-muted); font-family: 'JetBrains Mono', monospace; }
+  .inbox-meta-subject { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
+  .inbox-meta-preheader { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* Selected-user chips */
   .selected-chips-wrap { display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
@@ -430,12 +453,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
   @media (max-width: 980px) {
     .studio-grid { grid-template-columns: 1fr; }
+    .preview-card { position: static; }
     .dock-nav-segment { display: none; }
     .dock-back-btn { display: none; }
     .dock-mobile-hamburger { display: inline-flex; }
   }
   @media (max-width: 600px) {
     .row-2 { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 480px) {
+    .dock-brand-badge { display: none; }
+    .island-dock-container { padding: 0 10px; }
+    .island-dock { padding: 0 8px 0 12px; }
   }
 </style>
 </head>
@@ -608,6 +637,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
           <button type="button" class="preset-btn" data-preset="security">Security Notice</button>
           <button type="button" class="preset-btn" data-preset="maintenance">Maintenance</button>
           <button type="button" class="preset-btn" data-preset="verify">Verify Email</button>
+          <button type="button" class="preset-btn" id="clearDraftBtn" style="margin-left:auto;color:var(--danger);">Clear Draft</button>
         </div>
 
         <div class="field">
@@ -634,18 +664,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         <div class="field">
           <label for="msgBody">Message Body *</label>
           <div class="toolbar">
-            <button type="button" class="tb-btn" data-fmt="h1">H1</button>
-            <button type="button" class="tb-btn" data-fmt="h2">H2</button>
-            <button type="button" class="tb-btn" data-fmt="bold"><strong>B</strong></button>
-            <button type="button" class="tb-btn" data-fmt="italic"><em>I</em></button>
-            <button type="button" class="tb-btn" data-fmt="code">&lt;/&gt;</button>
-            <button type="button" class="tb-btn" data-fmt="link">Link</button>
-            <button type="button" class="tb-btn" data-fmt="list">List</button>
-            <button type="button" class="tb-btn" data-fmt="callout">Callout</button>
-            <button type="button" class="tb-btn" data-fmt="hr">Divider</button>
+            <button type="button" class="tb-btn" data-fmt="h1" title="Insert Heading 1 (# Heading)">H1</button>
+            <button type="button" class="tb-btn" data-fmt="h2" title="Insert Subheading (## Subheading)">H2</button>
+            <button type="button" class="tb-btn" data-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
+            <button type="button" class="tb-btn" data-fmt="italic" title="Italic (Ctrl+I)"><em>I</em></button>
+            <button type="button" class="tb-btn" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
+            <button type="button" class="tb-btn" data-fmt="link" title="Insert Hyperlink ([text](https://...))">Link</button>
+            <button type="button" class="tb-btn" data-fmt="list" title="Insert Bullet List (- item)">List</button>
+            <button type="button" class="tb-btn" data-fmt="callout" title="Insert Highlighted Callout (> note)">Callout</button>
+            <button type="button" class="tb-btn" data-fmt="hr" title="Insert Horizontal Divider (---)">Divider</button>
             <span class="tb-sep"></span>
-            <button type="button" class="tb-btn" data-insert="{{name}}">{{name}}</button>
-            <button type="button" class="tb-btn" data-insert="{{email}}">{{email}}</button>
+            <button type="button" class="tb-btn" data-insert="{{name}}" title="Insert recipient's display name">{{name}}</button>
+            <button type="button" class="tb-btn" data-insert="{{email}}" title="Insert recipient's email address">{{email}}</button>
           </div>
           <textarea id="msgBody">We're writing to share an important update on **Playsole One**.
 
@@ -682,13 +712,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
       <!-- Right: Live Preview + History -->
       <div style="display:flex;flex-direction:column;gap:20px;">
-        <div class="card">
+        <div class="card preview-card">
           <div class="card-title">
             <span>Live Email Preview</span>
             <div class="preview-controls">
               <button type="button" class="vp-btn active" id="vpDesktop">Desktop</button>
               <button type="button" class="vp-btn" id="vpMobile">Mobile</button>
             </div>
+          </div>
+          <div class="inbox-meta-bar">
+            <div class="inbox-meta-from">From: ${escapeHtml(data.fromEmail)}</div>
+            <div class="inbox-meta-subject" id="inboxPreviewSubject">Welcome to the new Playsole One</div>
+            <div class="inbox-meta-preheader" id="inboxPreviewPreheader">Inbox preheader snippet appears here...</div>
           </div>
           <div class="preview-stage">
             <iframe id="previewFrame" sandbox="" title="Live branded email preview"></iframe>
@@ -712,6 +747,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   (function() {
     var allUsers = ${safeUsersJson};
     var segCounts = ${safeCountsJson};
+    var resendConfigured = ${data.resendConfigured ? 'true' : 'false'};
     var currentAdminInfo = ${JSON.stringify(data.currentAdmin).replace(/</g, '\\u003c')};
     var previewBaseUrl = window.location.origin;
     var initialPreview = ${JSON.stringify(data.initialPreviewHtml).replace(/</g, '\\u003c')};
@@ -745,7 +781,11 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     var confirmCancelBtn = document.getElementById('confirmCancelBtn');
     var confirmProceedBtn = document.getElementById('confirmProceedBtn');
 
-    // Mobile drawer controls
+    var inboxSubjEl = document.getElementById('inboxPreviewSubject');
+    var inboxPreEl = document.getElementById('inboxPreviewPreheader');
+    var clearDraftBtn = document.getElementById('clearDraftBtn');
+
+    // Mobile drawer controls + body scroll lock + Escape key
     var mobBtn = document.getElementById('msgMobileMenuBtn');
     var mobDrawer = document.getElementById('msgMobileDrawer');
     var mobClose = document.getElementById('msgMobileCloseBtn');
@@ -754,10 +794,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       mobDrawer.classList.toggle('open', open);
       mobDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
       if (mobBtn) mobBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (document.body && document.body.style) document.body.style.overflow = open ? 'hidden' : '';
     }
     if (mobBtn) mobBtn.addEventListener('click', function() { setMobileDrawer(true); });
     if (mobClose) mobClose.addEventListener('click', function() { setMobileDrawer(false); });
     if (mobDrawer) mobDrawer.addEventListener('click', function(e) { if (e.target === mobDrawer) setMobileDrawer(false); });
+    if (document.addEventListener) {
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+          if (mobDrawer && mobDrawer.classList.contains('open')) setMobileDrawer(false);
+        }
+      });
+    }
 
     function esc(s) {
       return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -819,6 +867,13 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       if (pickedCountEl) pickedCountEl.textContent = String(selectedIds.size);
       if (badgeEl) badgeEl.textContent = count + (count === 1 ? ' recipient' : ' recipients');
       if (summaryEl) summaryEl.textContent = 'Ready to send to ' + count + (count === 1 ? ' user' : ' users');
+      if (sendRealBtn) {
+        sendRealBtn.textContent = count > 0 ? ('Send to ' + count + (count === 1 ? ' User' : ' Users')) : 'Send Message';
+        sendRealBtn.disabled = !resendConfigured || count === 0;
+      }
+      if (sendTestBtn) {
+        sendTestBtn.disabled = !resendConfigured;
+      }
     }
 
     function renderUserPicker(query) {
@@ -1087,15 +1142,59 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       };
     }
 
-    function schedulePreview() {
+    if (clearDraftBtn) {
+      clearDraftBtn.addEventListener('click', function() {
+        subjectEl.value = '';
+        msgBadgeEl.value = '';
+        preheaderEl.value = '';
+        headlineEl.value = '';
+        bodyEl.value = '';
+        ctaLabelEl.value = '';
+        ctaUrlEl.value = '';
+        schedulePreview();
+        subjectEl.focus();
+      });
+    }
+
+    if (bodyEl) {
+      bodyEl.addEventListener('keydown', function(e) {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+          if (e.key === 'b' || e.key === 'B') { e.preventDefault(); wrapSelection('**', '**', 'bold text'); }
+          else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); wrapSelection('*', '*', 'italic text'); }
+        }
+      });
+    }
+
+    var previewTimer = null;
+    function applyPreviewNow() {
+      var payload = getPayload();
+      if (inboxSubjEl) inboxSubjEl.textContent = personalizePreview(payload.subject || '(No subject)');
+      if (inboxPreEl) {
+        var preText = payload.preheader ? personalizePreview(payload.preheader) : '';
+        inboxPreEl.textContent = preText || 'No preheader set (email clients will preview the opening line)';
+        inboxPreEl.style.opacity = preText ? '1' : '0.65';
+      }
       if (!previewFrame) return;
-      previewFrame.srcdoc = renderLivePreviewHtml(getPayload());
+      var savedScroll = 0;
+      try { savedScroll = previewFrame.contentWindow ? (previewFrame.contentWindow.scrollY || 0) : 0; } catch (_) {}
+      previewFrame.srcdoc = renderLivePreviewHtml(payload);
+      if (savedScroll > 0) {
+        previewFrame.onload = function() {
+          try { if (previewFrame.contentWindow) previewFrame.contentWindow.scrollTo(0, savedScroll); } catch (_) {}
+        };
+      }
+    }
+
+    function schedulePreview() {
+      if (typeof setTimeout === 'undefined') { applyPreviewNow(); return; }
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(applyPreviewNow, 50);
     }
 
     [subjectEl, msgBadgeEl, preheaderEl, headlineEl, bodyEl, ctaLabelEl, ctaUrlEl].forEach(function(el) {
       if (el) {
-        el.addEventListener('input', schedulePreview);
-        el.addEventListener('change', schedulePreview);
+        el.addEventListener('input', applyPreviewNow);
+        el.addEventListener('change', applyPreviewNow);
       }
     });
 
@@ -1124,14 +1223,17 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
           confirmCancelBtn.removeEventListener('click', onCancel);
           confirmProceedBtn.removeEventListener('click', onProceed);
           confirmModal.removeEventListener('click', onBackdrop);
+          if (document.removeEventListener) document.removeEventListener('keydown', onKey);
           resolve(ans);
         }
         function onCancel() { cleanup(false); }
         function onProceed() { cleanup(true); }
         function onBackdrop(e) { if (e.target === confirmModal) cleanup(false); }
+        function onKey(e) { if (e.key === 'Escape') cleanup(false); }
         confirmCancelBtn.addEventListener('click', onCancel);
         confirmProceedBtn.addEventListener('click', onProceed);
         confirmModal.addEventListener('click', onBackdrop);
+        if (document.addEventListener) document.addEventListener('keydown', onKey);
       });
     }
 
@@ -1197,6 +1299,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
     sendTestBtn.addEventListener('click', function() { dispatchSend('test'); });
     sendRealBtn.addEventListener('click', function() { dispatchSend('send'); });
+    updateAudienceSummary();
 
     document.querySelectorAll('time.local-time[datetime]').forEach(function(el) {
       var d = new Date(el.getAttribute('datetime'));
