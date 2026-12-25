@@ -40,6 +40,7 @@ export interface AdminMessagesPageData {
   history: AdminMessageHistoryItem[];
   resendConfigured: boolean;
   fromEmail: string;
+  replyToEmail?: string;
   initialPreviewHtml: string;
 }
 
@@ -373,11 +374,65 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   [data-theme="dark"] .dock-dropdown-panel { background: rgba(18, 18, 22, 0.96); border-color: rgba(255,255,255,0.12); box-shadow: 0 16px 40px -6px rgba(0,0,0,0.55); }
   [data-theme="dark"] .dock-user-capsule { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
   [data-theme="dark"] .preview-stage { background: #18181B; }
+  [data-theme="dark"] .alert-warn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.35); color: #FDE68A; }
+  [data-theme="dark"] .alert-ok { background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.35); color: #A7F3D0; }
+  [data-theme="dark"] .alert-err { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35); color: #FECACA; }
+
+  /* Selected-user chips */
+  .selected-chips-wrap { display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+  .selected-chips-wrap.has-chips { display: flex; }
+  .user-chip {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600;
+    padding: 3px 8px; border-radius: 999px; background: rgba(0,118,254,0.12); color: var(--brand);
+  }
+  .user-chip button { border: none; background: transparent; color: inherit; cursor: pointer; font-size: 13px; line-height: 1; padding: 0 1px; }
+  .clear-chips-btn { border: none; background: transparent; color: var(--text-muted); font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 2px 6px; }
+  .clear-chips-btn:hover { color: var(--danger); }
+
+  /* Mobile Hamburger & Slide-Over Drawer */
+  .dock-mobile-hamburger {
+    display: none; align-items: center; justify-content: center; flex-direction: column; gap: 4px;
+    width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--border-color);
+    background: var(--surface-card); cursor: pointer;
+  }
+  .hamburger-bar { width: 16px; height: 2px; background: var(--text-primary); border-radius: 2px; }
+  .mobile-drawer-backdrop {
+    position: fixed; inset: 0; background: rgba(15,23,42,0.45); backdrop-filter: blur(4px);
+    z-index: 300; display: none; justify-content: flex-end;
+  }
+  .mobile-drawer-backdrop.open { display: flex; }
+  .mobile-drawer {
+    width: min(300px, 85vw); height: 100%; background: var(--surface-card); border-left: 1px solid var(--border-color);
+    padding: 20px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .mobile-drawer-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--border-color); }
+  .mobile-drawer-close { border: none; background: transparent; font-size: 22px; color: var(--text-secondary); cursor: pointer; }
+  .mobile-nav-link {
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 10px;
+    text-decoration: none; color: var(--text-secondary); font-size: 13.5px; font-weight: 600;
+  }
+  .mobile-nav-link:hover { background: var(--surface-subtle); color: var(--text-primary); }
+  .mobile-nav-link.active { background: rgba(0,118,254,0.12); color: var(--brand); }
+
+  /* Styled Confirmation Modal */
+  .confirm-backdrop {
+    position: fixed; inset: 0; background: rgba(15,23,42,0.5); backdrop-filter: blur(6px);
+    z-index: 400; display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .confirm-backdrop.open { display: flex; }
+  .confirm-card {
+    width: 100%; max-width: 440px; background: var(--surface-card); border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl); padding: 24px; box-shadow: 0 24px 48px -12px rgba(15,23,42,0.28);
+  }
+  .confirm-title { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 17px; font-weight: 700; margin-bottom: 8px; }
+  .confirm-desc { font-size: 13.5px; color: var(--text-secondary); line-height: 1.55; margin-bottom: 18px; }
+  .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
   @media (max-width: 980px) {
     .studio-grid { grid-template-columns: 1fr; }
     .dock-nav-segment { display: none; }
     .dock-back-btn { display: none; }
+    .dock-mobile-hamburger { display: inline-flex; }
   }
   @media (max-width: 600px) {
     .row-2 { grid-template-columns: 1fr; }
@@ -448,12 +503,49 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         </div>
       </div>
 
-      <div class="dock-user-capsule">
-        <a href="/dashboard" class="dock-back-btn">&larr; User Dashboard</a>
-        <div class="admin-avatar-pill" title="${escapeHtml(data.currentAdmin.email)}">${escapeHtml((data.currentAdmin.displayName || data.currentAdmin.email || 'A').trim().charAt(0).toUpperCase())}</div>
-        <a href="/logout" class="dock-signout-btn" title="Sign out">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-        </a>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="dock-user-capsule">
+          <a href="/dashboard" class="dock-back-btn">&larr; User Dashboard</a>
+          <div class="admin-avatar-pill" title="${escapeHtml(data.currentAdmin.email)}">${escapeHtml((data.currentAdmin.displayName || data.currentAdmin.email || 'A').trim().charAt(0).toUpperCase())}</div>
+          <a href="/logout" class="dock-signout-btn" title="Sign out">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </a>
+        </div>
+        <button type="button" class="dock-mobile-hamburger" id="msgMobileMenuBtn" aria-label="Open navigation menu" aria-expanded="false">
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+          <span class="hamburger-bar"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Navigation Drawer -->
+  <div class="mobile-drawer-backdrop" id="msgMobileDrawer" aria-hidden="true">
+    <div class="mobile-drawer">
+      <div class="mobile-drawer-head">
+        <span style="font-weight:700;font-size:14px;">Admin Studio</span>
+        <button type="button" class="mobile-drawer-close" id="msgMobileCloseBtn" aria-label="Close menu">&times;</button>
+      </div>
+      <a href="/admin?tab=users" class="mobile-nav-link"><span>Users</span><span class="dock-badge-num">${data.segmentCounts.all}</span></a>
+      <a href="/admin?tab=clients" class="mobile-nav-link"><span>OAuth Clients</span></a>
+      <a href="/admin?tab=tenants" class="mobile-nav-link"><span>Tenants</span></a>
+      <a href="/admin/messages" class="mobile-nav-link active"><span>Messages</span></a>
+      <a href="/admin?tab=audit-logs" class="mobile-nav-link"><span>Audit Logs</span></a>
+      <div style="border-top:1px solid var(--border-color);margin:8px 0;"></div>
+      <a href="/dashboard" class="mobile-nav-link"><span>&larr; User Dashboard</span></a>
+      <a href="/logout" class="mobile-nav-link" style="color:var(--danger);"><span>Sign Out</span></a>
+    </div>
+  </div>
+
+  <!-- Styled Broadcast Confirmation Modal -->
+  <div class="confirm-backdrop" id="sendConfirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="confirm-card">
+      <h3 class="confirm-title" id="confirmModalTitle">Confirm Broadcast</h3>
+      <p class="confirm-desc" id="confirmModalDesc"></p>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-secondary" id="confirmCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="confirmProceedBtn">Send Now</button>
       </div>
     </div>
   </div>
@@ -495,6 +587,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         </div>
 
         <div class="picker-box" id="userPickerBox">
+          <div class="selected-chips-wrap" id="selectedChipsWrap"></div>
           <input type="text" id="userSearchInput" class="picker-search" placeholder="Search users by email or name...">
           <div class="picker-list" id="userPickerList"></div>
         </div>
@@ -573,6 +666,11 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
           </div>
         </div>
 
+        <div class="field">
+          <label for="msgReplyTo">Reply-To Email (optional)</label>
+          <input type="email" id="msgReplyTo" placeholder="support@playsole.xyz" value="${escapeHtml(data.replyToEmail || 'support@playsole.xyz')}">
+        </div>
+
         <div class="action-bar">
           <span class="recip-summary" id="recipSummaryText">Ready to send to ${data.segmentCounts.active} active user(s)</span>
           <div class="btn-group">
@@ -637,6 +735,63 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     var bodyEl = document.getElementById('msgBody');
     var ctaLabelEl = document.getElementById('msgCtaLabel');
     var ctaUrlEl = document.getElementById('msgCtaUrl');
+    var replyToEl = document.getElementById('msgReplyTo');
+    var chipsWrap = document.getElementById('selectedChipsWrap');
+    var historyListEl = document.getElementById('historyList');
+    var confirmModal = document.getElementById('sendConfirmModal');
+    var confirmDesc = document.getElementById('confirmModalDesc');
+    var confirmCancelBtn = document.getElementById('confirmCancelBtn');
+    var confirmProceedBtn = document.getElementById('confirmProceedBtn');
+
+    // Mobile drawer controls
+    var mobBtn = document.getElementById('msgMobileMenuBtn');
+    var mobDrawer = document.getElementById('msgMobileDrawer');
+    var mobClose = document.getElementById('msgMobileCloseBtn');
+    function setMobileDrawer(open) {
+      if (!mobDrawer) return;
+      mobDrawer.classList.toggle('open', open);
+      mobDrawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+      if (mobBtn) mobBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    if (mobBtn) mobBtn.addEventListener('click', function() { setMobileDrawer(true); });
+    if (mobClose) mobClose.addEventListener('click', function() { setMobileDrawer(false); });
+    if (mobDrawer) mobDrawer.addEventListener('click', function(e) { if (e.target === mobDrawer) setMobileDrawer(false); });
+
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function renderSelectedChips() {
+      if (!chipsWrap) return;
+      if (selectedIds.size === 0) {
+        chipsWrap.classList.remove('has-chips');
+        chipsWrap.innerHTML = '';
+        return;
+      }
+      chipsWrap.classList.add('has-chips');
+      var selectedUsers = allUsers.filter(function(u) { return selectedIds.has(u.id); });
+      chipsWrap.innerHTML = selectedUsers.map(function(u) {
+        return '<span class="user-chip">' + esc(u.email) + '<button type="button" data-remove-uid="' + esc(u.id) + '" aria-label="Remove">&times;</button></span>';
+      }).join('') + '<button type="button" class="clear-chips-btn" id="clearAllChipsBtn">Clear all</button>';
+
+      chipsWrap.querySelectorAll('button[data-remove-uid]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          selectedIds.delete(btn.getAttribute('data-remove-uid'));
+          renderSelectedChips();
+          renderUserPicker(searchInput.value);
+          updateAudienceSummary();
+        });
+      });
+      var clearBtn = document.getElementById('clearAllChipsBtn');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', function() {
+          selectedIds.clear();
+          renderSelectedChips();
+          renderUserPicker(searchInput.value);
+          updateAudienceSummary();
+        });
+      }
+    }
 
     if (previewFrame) previewFrame.srcdoc = initialPreview;
 
@@ -666,22 +821,27 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
     function renderUserPicker(query) {
       var q = (query || '').trim().toLowerCase();
-      var filtered = allUsers.filter(function(u) {
+      var matches = allUsers.filter(function(u) {
         if (!q) return true;
         return (u.email || '').toLowerCase().indexOf(q) !== -1 || (u.displayName || '').toLowerCase().indexOf(q) !== -1;
-      }).slice(0, 80);
+      });
+      var filtered = matches.slice(0, 80);
+      var moreNote = matches.length > 80
+        ? '<div style="font-size:11.5px;color:var(--text-muted);padding:6px 8px;">Showing first 80 of ' + matches.length + ' matches. Refine search to narrow down.</div>'
+        : '';
 
-      pickerList.innerHTML = filtered.map(function(u) {
+      pickerList.innerHTML = (filtered.map(function(u) {
         var checked = selectedIds.has(u.id) ? 'checked' : '';
         var tag = u.emailVerified ? '<span class="picker-tag tag-v">Verified</span>' : '<span class="picker-tag tag-u">Unverified</span>';
-        return '<div class="picker-item"><label><input type="checkbox" data-uid="' + u.id + '" ' + checked + '><div><div class="picker-email">' + (u.email || '').replace(/</g, '&lt;') + '</div><div class="picker-name">' + (u.displayName || '').replace(/</g, '&lt;') + '</div></div></label>' + tag + '</div>';
-      }).join('') || '<div style="font-size:12px;color:var(--text-muted);padding:6px;">No matching users.</div>';
+        return '<div class="picker-item"><label><input type="checkbox" data-uid="' + esc(u.id) + '" ' + checked + '><div><div class="picker-email">' + esc(u.email) + '</div><div class="picker-name">' + esc(u.displayName) + '</div></div></label>' + tag + '</div>';
+      }).join('') + moreNote) || '<div style="font-size:12px;color:var(--text-muted);padding:6px;">No matching users.</div>';
 
       pickerList.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
         cb.addEventListener('change', function() {
           var uid = cb.getAttribute('data-uid');
           if (cb.checked) selectedIds.add(uid);
           else selectedIds.delete(uid);
+          renderSelectedChips();
           updateAudienceSummary();
         });
       });
@@ -809,6 +969,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         body: bodyEl.value,
         ctaLabel: ctaLabelEl.value.trim(),
         ctaUrl: ctaUrlEl.value.trim(),
+        replyTo: replyToEl ? replyToEl.value.trim() : '',
         accent: activeAccent
       };
     }
@@ -847,9 +1008,41 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       document.getElementById('vpDesktop').classList.remove('active');
     });
 
-    // Send Test & Send Real
+    // Send Test & Send Real with styled confirmation modal + live history prepend
     var sendTestBtn = document.getElementById('sendTestBtn');
     var sendRealBtn = document.getElementById('sendRealBtn');
+
+    function askConfirm(message) {
+      return new Promise(function(resolve) {
+        if (!confirmModal || !confirmDesc) { resolve(true); return; }
+        confirmDesc.textContent = message;
+        confirmModal.classList.add('open');
+        function cleanup(ans) {
+          confirmModal.classList.remove('open');
+          confirmCancelBtn.removeEventListener('click', onCancel);
+          confirmProceedBtn.removeEventListener('click', onProceed);
+          confirmModal.removeEventListener('click', onBackdrop);
+          resolve(ans);
+        }
+        function onCancel() { cleanup(false); }
+        function onProceed() { cleanup(true); }
+        function onBackdrop(e) { if (e.target === confirmModal) cleanup(false); }
+        confirmCancelBtn.addEventListener('click', onCancel);
+        confirmProceedBtn.addEventListener('click', onProceed);
+        confirmModal.addEventListener('click', onBackdrop);
+      });
+    }
+
+    function prependHistoryItem(h) {
+      if (!historyListEl || !h) return;
+      var empty = historyListEl.querySelector('.hist-empty');
+      if (empty) empty.remove();
+      var badgeClass = h.status === 'sent' ? 'pill-ok' : h.status === 'test' ? 'pill-info' : h.status === 'partial' ? 'pill-warn' : 'pill-err';
+      var row = document.createElement('div');
+      row.className = 'hist-row';
+      row.innerHTML = '<div class="hist-main"><div class="hist-subject">' + esc(h.subject) + '</div><div class="hist-meta"><span>' + esc(h.audienceLabel) + '</span> &middot; <span>' + h.sentCount + '/' + h.recipientCount + ' delivered</span> &middot; <span>' + esc(new Date(h.createdAt).toLocaleString()) + '</span></div></div><span class="hist-pill ' + badgeClass + '">' + esc(h.status) + '</span>';
+      historyListEl.insertBefore(row, historyListEl.firstChild);
+    }
 
     async function dispatchSend(mode) {
       var payload = getPayload();
@@ -858,15 +1051,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         showBanner('err', 'Subject and message body are required.');
         return;
       }
+      if ((payload.ctaLabel && !payload.ctaUrl) || (!payload.ctaLabel && payload.ctaUrl)) {
+        showBanner('err', 'Please provide both CTA Button Label and CTA Button URL, or leave both empty.');
+        return;
+      }
       if (mode === 'send') {
         var count = getRecipientCount();
         if (count === 0) {
           showBanner('err', 'No recipients match the selected audience.');
           return;
         }
-        if (!window.confirm('Send "' + payload.subject + '" to ' + count + (count === 1 ? ' user' : ' users') + '?')) {
-          return;
-        }
+        var ok = await askConfirm('Send "' + payload.subject + '" to ' + count + (count === 1 ? ' user' : ' users') + '?');
+        if (!ok) return;
       }
 
       sendTestBtn.disabled = true;
@@ -887,9 +1083,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
           return;
         }
         showBanner('ok', result.message || 'Email sent successfully.');
-        if (mode === 'send') {
-          setTimeout(function() { window.location.reload(); }, 1500);
-        }
+        if (result.historyItem) prependHistoryItem(result.historyItem);
       } catch (err) {
         showBanner('err', (err && err.message) || 'Network error while sending.');
       } finally {

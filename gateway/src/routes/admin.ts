@@ -7,7 +7,7 @@ import { renderBrandedEmailHtml, sendResendAdminEmails, isResendConfigured, isSa
 import { invalidateSessionCacheForUser, cacheSession } from '../middleware/session';
 import { loginUser, createSession, revokeSessionsByUser, getMfaStatus } from '../bffClient';
 import { sessionCookieName, sessionCookieOptions } from '../cookies';
-import { authRateLimit } from '../middleware/rateLimit';
+import { authRateLimit, apiRateLimit } from '../middleware/rateLimit';
 import { verifyCsrf } from '../middleware/csrf';
 import { validateClientRedirectUri } from '../utils/returnTo';
 
@@ -703,13 +703,13 @@ function filterRecipientsBySegment(
     case 'active':
       return users.filter((u) => u.status === 'active');
     case 'verified':
-      return users.filter((u) => u.emailVerified);
+      return users.filter((u) => u.emailVerified && u.status === 'active');
     case 'unverified':
-      return users.filter((u) => !u.emailVerified);
+      return users.filter((u) => !u.emailVerified && u.status === 'active');
     case 'no_mfa':
       return users.filter((u) => !u.mfaEnabled && u.status === 'active');
     case 'mfa_enabled':
-      return users.filter((u) => u.mfaEnabled);
+      return users.filter((u) => u.mfaEnabled && u.status === 'active');
     case 'suspended':
       return users.filter((u) => u.status === 'suspended');
     case 'selected':
@@ -719,40 +719,76 @@ function filterRecipientsBySegment(
   }
 }
 
+async function fetchAllMessageUsers(supabase: ReturnType<typeof getSupabase>): Promise<AdminMessageUser[]> {
+  const results: AdminMessageUser[] = [];
+  const PAGE_SIZE = 1000;
+  const MAX_USERS = 10000;
+  for (let offset = 0; offset < MAX_USERS; offset += PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, primary_email, display_name, email_verified, mfa_enabled, status')
+      .order('created_at', { ascending: false })
+      .range(offset, offset + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    for (const u of rows as any[]) {
+      if (typeof u.primary_email === 'string' && u.primary_email.includes('@')) {
+        results.push({
+          id: u.id,
+          email: u.primary_email,
+          displayName: u.display_name || u.primary_email.split('@')[0] || 'User',
+          emailVerified: Boolean(u.email_verified),
+          mfaEnabled: Boolean(u.mfa_enabled),
+          status: u.status || 'active',
+        });
+      }
+    }
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return results;
+}
+
+async function fetchAdminIdentity(
+  supabase: ReturnType<typeof getSupabase>,
+  userId?: string,
+): Promise<{ displayName: string; email: string }> {
+  if (userId) {
+    const { data } = await supabase
+      .from('users')
+      .select('primary_email, display_name')
+      .eq('id', userId)
+      .maybeSingle();
+    if (data && typeof (data as any).primary_email === 'string') {
+      const email = (data as any).primary_email;
+      return {
+        email,
+        displayName: (data as any).display_name || email.split('@')[0] || 'Administrator',
+      };
+    }
+  }
+  return { displayName: 'Administrator', email: 'admin@playsole.xyz' };
+}
+
 router.get('/messages', requireAdminAuth, async (req: Request, res: Response) => {
   try {
     const supabase = getSupabase();
-    const [{ data: usersData }, { data: historyData }] = await Promise.all([
-      supabase
-        .from('users')
-        .select('id, primary_email, display_name, email_verified, mfa_enabled, status')
-        .order('created_at', { ascending: false })
-        .limit(1000),
+    const [users, { data: historyData }, currentAdmin] = await Promise.all([
+      fetchAllMessageUsers(supabase),
       supabase
         .from('admin_messages')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(20),
+      fetchAdminIdentity(supabase, req.userId),
     ]);
-
-    const users: AdminMessageUser[] = (usersData || [])
-      .filter((u: any) => typeof u.primary_email === 'string' && u.primary_email.includes('@'))
-      .map((u: any) => ({
-        id: u.id,
-        email: u.primary_email,
-        displayName: u.display_name || u.primary_email.split('@')[0] || 'User',
-        emailVerified: Boolean(u.email_verified),
-        mfaEnabled: Boolean(u.mfa_enabled),
-        status: u.status || 'active',
-      }));
 
     const segmentCounts = {
       active: users.filter((u) => u.status === 'active').length,
       all: users.length,
-      verified: users.filter((u) => u.emailVerified).length,
-      unverified: users.filter((u) => !u.emailVerified).length,
+      verified: users.filter((u) => u.emailVerified && u.status === 'active').length,
+      unverified: users.filter((u) => !u.emailVerified && u.status === 'active').length,
       no_mfa: users.filter((u) => !u.mfaEnabled && u.status === 'active').length,
-      mfa_enabled: users.filter((u) => u.mfaEnabled).length,
+      mfa_enabled: users.filter((u) => u.mfaEnabled && u.status === 'active').length,
       suspended: users.filter((u) => u.status === 'suspended').length,
     };
 
@@ -768,12 +804,6 @@ router.get('/messages', requireAdminAuth, async (req: Request, res: Response) =>
       status: h.status || 'sent',
       createdAt: h.created_at || new Date().toISOString(),
     }));
-
-    const currentAdminRow = users.find((u) => u.id === req.userId);
-    const currentAdmin = {
-      displayName: currentAdminRow?.displayName || 'Administrator',
-      email: currentAdminRow?.email || 'admin@playsole.xyz',
-    };
 
     const initialPreviewHtml = renderBrandedEmailHtml(
       {
@@ -797,6 +827,7 @@ router.get('/messages', requireAdminAuth, async (req: Request, res: Response) =>
         history,
         resendConfigured: isResendConfigured(),
         fromEmail: process.env.RESEND_FROM_EMAIL?.trim() || 'Playsole One <no-reply@one.playsole.xyz>',
+        replyToEmail: process.env.RESEND_REPLY_TO?.trim() || 'support@playsole.xyz',
         initialPreviewHtml,
       }),
     );
@@ -806,10 +837,11 @@ router.get('/messages', requireAdminAuth, async (req: Request, res: Response) =>
   }
 });
 
-router.post('/messages/preview', requireAdminAuth, express.json(), verifyCsrf, async (req: Request, res: Response) => {
+router.post('/messages/preview', requireAdminAuth, apiRateLimit, express.json(), verifyCsrf, async (req: Request, res: Response) => {
   try {
     const body = req.body || {};
     const accent: EmailAccent = ['blue', 'emerald', 'amber', 'rose', 'slate'].includes(body.accent) ? body.accent : 'blue';
+    const currentAdmin = await fetchAdminIdentity(getSupabase(), req.userId);
     const html = renderBrandedEmailHtml(
       {
         subject: String(body.subject || 'Preview'),
@@ -821,7 +853,7 @@ router.post('/messages/preview', requireAdminAuth, express.json(), verifyCsrf, a
         ctaUrl: body.ctaUrl ? String(body.ctaUrl) : undefined,
         accent,
       },
-      { email: 'alex@playsole.xyz', name: 'Alex' },
+      { email: currentAdmin.email, name: currentAdmin.displayName },
     );
     res.json({ ok: true, html });
   } catch (err: any) {
@@ -829,7 +861,7 @@ router.post('/messages/preview', requireAdminAuth, express.json(), verifyCsrf, a
   }
 });
 
-router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, async (req: Request, res: Response) => {
+router.post('/messages/send', requireAdminAuth, apiRateLimit, express.json(), verifyCsrf, async (req: Request, res: Response) => {
   try {
     if (!isResendConfigured()) {
       res.status(503).json({
@@ -848,48 +880,41 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
     const preheader = typeof body.preheader === 'string' ? body.preheader.trim().slice(0, 180) : undefined;
     const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel.trim().slice(0, 64) : undefined;
     const ctaUrl = typeof body.ctaUrl === 'string' ? body.ctaUrl.trim().slice(0, 500) : undefined;
+    const replyTo = typeof body.replyTo === 'string' ? body.replyTo.trim().slice(0, 160) : undefined;
     const accent: EmailAccent = ['blue', 'emerald', 'amber', 'rose', 'slate'].includes(body.accent) ? body.accent : 'blue';
 
     if (!subject || !messageBody) {
       res.status(400).json({ ok: false, error_description: 'Subject and message body are required.' });
       return;
     }
+    if ((ctaLabel && !ctaUrl) || (!ctaLabel && ctaUrl)) {
+      res.status(400).json({ ok: false, error_description: 'Please provide both CTA Button Label and CTA Button URL, or leave both empty.' });
+      return;
+    }
     if (ctaUrl && !isSafeHttpUrl(ctaUrl)) {
       res.status(400).json({ ok: false, error_description: 'CTA Button URL must be a valid https:// or http:// link.' });
       return;
     }
+    if (replyTo && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(replyTo)) {
+      res.status(400).json({ ok: false, error_description: 'Reply-To must be a valid email address.' });
+      return;
+    }
 
     const supabase = getSupabase();
-    const { data: usersData, error: usersErr } = await supabase
-      .from('users')
-      .select('id, primary_email, display_name, email_verified, mfa_enabled, status')
-      .limit(1000);
-    if (usersErr) throw usersErr;
-
-    const allUsers: AdminMessageUser[] = (usersData || [])
-      .filter((u: any) => typeof u.primary_email === 'string' && u.primary_email.includes('@'))
-      .map((u: any) => ({
-        id: u.id,
-        email: u.primary_email,
-        displayName: u.display_name || u.primary_email.split('@')[0] || 'User',
-        emailVerified: Boolean(u.email_verified),
-        mfaEnabled: Boolean(u.mfa_enabled),
-        status: u.status || 'active',
-      }));
-
-    const adminUser = allUsers.find((u) => u.id === req.userId);
-    const senderEmail = adminUser?.email || 'admin@playsole.xyz';
+    const adminIdentity = await fetchAdminIdentity(supabase, req.userId);
+    const senderEmail = adminIdentity.email;
 
     const audience = mode === 'test' ? 'test' : String(body.audience || 'active');
-    const recipients =
-      mode === 'test'
-        ? adminUser
-          ? [{ email: adminUser.email, name: adminUser.displayName }]
-          : []
-        : filterRecipientsBySegment(allUsers, audience, body.userIds).map((u) => ({
-            email: u.email,
-            name: u.displayName,
-          }));
+    let recipients: Array<{ email: string; name?: string }>;
+    if (mode === 'test') {
+      recipients = [{ email: adminIdentity.email, name: adminIdentity.displayName }];
+    } else {
+      const allUsers = await fetchAllMessageUsers(supabase);
+      recipients = filterRecipientsBySegment(allUsers, audience, body.userIds).map((u) => ({
+        email: u.email,
+        name: u.displayName,
+      }));
+    }
 
     if (recipients.length === 0) {
       res.status(400).json({ ok: false, error_description: 'No matching recipients found.' });
@@ -905,6 +930,7 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
         body: messageBody,
         ctaLabel,
         ctaUrl,
+        replyTo,
         accent,
       },
       recipients,
@@ -926,10 +952,13 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
           ? `Single User (${recipients[0].email})`
           : AUDIENCE_LABELS[audience] || audience;
 
+    const historyId = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+
     // Best-effort persist to admin_messages table (non-fatal if migration 019 not yet applied)
     try {
       await supabase.from('admin_messages').insert({
-        id: crypto.randomUUID(),
+        id: historyId,
         sender_user_id: req.userId || null,
         sender_email: senderEmail,
         audience_segment: audience,
@@ -942,6 +971,7 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
         body_markdown: messageBody,
         accent,
         status,
+        created_at: createdAt,
       });
     } catch { /* table optional until migration 019 is applied */ }
 
@@ -973,6 +1003,18 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
       sentCount: result.sentCount,
       failedCount: result.failedCount,
       totalRecipients: recipients.length,
+      historyItem: {
+        id: historyId,
+        senderEmail,
+        audienceSegment: audience,
+        audienceLabel,
+        recipientCount: recipients.length,
+        sentCount: result.sentCount,
+        failedCount: result.failedCount,
+        subject,
+        status,
+        createdAt,
+      },
       message:
         mode === 'test'
           ? `Test email sent to ${senderEmail}.`

@@ -14,6 +14,7 @@ export interface AdminEmailTemplateInput {
   body: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  replyTo?: string;
   accent?: EmailAccent;
 }
 
@@ -317,6 +318,8 @@ export async function sendResendAdminEmails(
     throw new Error('RESEND_API_KEY is not configured in environment variables.');
   }
   const from = process.env.RESEND_FROM_EMAIL?.trim() || 'Playsole One <no-reply@one.playsole.xyz>';
+  const replyTo = (input.replyTo || process.env.RESEND_REPLY_TO || 'support@playsole.xyz').trim();
+  const replyToField = replyTo && replyTo.includes('@') ? { reply_to: replyTo } : {};
 
   const validRecipients = recipients.filter((r) => r.email && r.email.includes('@'));
   if (validRecipients.length === 0) {
@@ -327,24 +330,44 @@ export async function sendResendAdminEmails(
   let failedCount = 0;
   const errors: string[] = [];
 
-  // Single recipient: use /emails
-  if (validRecipients.length === 1) {
-    const r = validRecipients[0];
-    const payload = {
-      from,
-      to: [r.email],
-      subject: applyPersonalization(input.subject, r),
-      html: renderBrandedEmailHtml(input, r),
-      text: renderPlainTextEmail(input, r),
-    };
-    const res = await globalThis.fetch('https://api.resend.com/emails', {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const postResendWithRetry = async (url: string, body: unknown): Promise<Response> => {
+    const res = await globalThis.fetch(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
+    if (res.status === 429) {
+      const retryAfterSec = parseInt(res.headers.get('retry-after') || '1', 10);
+      await sleep(Math.min(Math.max(retryAfterSec, 1), 3) * 1000);
+      return globalThis.fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    }
+    return res;
+  };
+
+  // Single recipient: use /emails
+  if (validRecipients.length === 1) {
+    const r = validRecipients[0];
+    const payload = {
+      from,
+      ...replyToField,
+      to: [r.email],
+      subject: applyPersonalization(input.subject, r),
+      html: renderBrandedEmailHtml(input, r),
+      text: renderPlainTextEmail(input, r),
+    };
+    const res = await postResendWithRetry('https://api.resend.com/emails', payload);
     if (res.ok) {
       sentCount = 1;
     } else {
@@ -355,12 +378,14 @@ export async function sendResendAdminEmails(
     return { sentCount, failedCount, errors };
   }
 
-  // Multiple recipients: use /emails/batch in chunks of 100 (Resend's batch limit)
+  // Multiple recipients: use /emails/batch in chunks of 100 with polite 550ms pacing
   const CHUNK_SIZE = 100;
   for (let i = 0; i < validRecipients.length; i += CHUNK_SIZE) {
+    if (i > 0) await sleep(550);
     const chunk = validRecipients.slice(i, i + CHUNK_SIZE);
     const batchPayload = chunk.map((r) => ({
       from,
+      ...replyToField,
       to: [r.email],
       subject: applyPersonalization(input.subject, r),
       html: renderBrandedEmailHtml(input, r),
@@ -368,14 +393,7 @@ export async function sendResendAdminEmails(
     }));
 
     try {
-      const res = await globalThis.fetch('https://api.resend.com/emails/batch', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(batchPayload),
-      });
+      const res = await postResendWithRetry('https://api.resend.com/emails/batch', batchPayload);
       if (res.ok) {
         sentCount += chunk.length;
       } else {

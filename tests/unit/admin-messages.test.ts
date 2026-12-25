@@ -84,6 +84,11 @@ describe('Admin Messages & Resend Email Beautifier', () => {
     expect(html).toContain('data-seg="unverified"');
     expect(html).toContain('data-seg="selected"');
     expect(html).toContain('id="previewFrame"');
+    expect(html).toContain('id="msgMobileMenuBtn"');
+    expect(html).toContain('id="sendConfirmModal"');
+    expect(html).toContain('id="selectedChipsWrap"');
+    expect(html).toContain('id="msgReplyTo"');
+    expect(html).not.toContain('window.confirm(');
     expect(html).toContain('/admin/messages/preview');
     expect(html).toContain('/admin/messages/send');
     expect(html).toContain("x-csrf-token");
