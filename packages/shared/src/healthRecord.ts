@@ -244,7 +244,7 @@ export async function getHistoricalHealthMetrics(): Promise<HealthHistoryMetrics
       };
     }
 
-    // Fallback when RPC migration 012 is not yet applied
+    // Fallback when RPC migration 018 is not yet applied
     const [earliestRes, todayTotalRes, todayNonOpRes, nonOp90dPage0] = await Promise.all([
       client
         .from('service_health_checks')

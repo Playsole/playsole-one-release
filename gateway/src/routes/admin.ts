@@ -926,7 +926,7 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
           ? `Single User (${recipients[0].email})`
           : AUDIENCE_LABELS[audience] || audience;
 
-    // Best-effort persist to admin_messages table (non-fatal if migration 013 not yet applied)
+    // Best-effort persist to admin_messages table (non-fatal if migration 019 not yet applied)
     try {
       await supabase.from('admin_messages').insert({
         id: crypto.randomUUID(),
@@ -943,7 +943,7 @@ router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, asyn
         accent,
         status,
       });
-    } catch { /* table optional until migration 013 is applied */ }
+    } catch { /* table optional until migration 019 is applied */ }
 
     await audit({
       eventType: mode === 'test' ? 'admin.message.test' : 'admin.message.sent',
