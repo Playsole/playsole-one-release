@@ -210,7 +210,7 @@ export function renderPlainTextEmail(input: AdminEmailTemplateInput, recipient: 
   if (input.ctaLabel?.trim() && input.ctaUrl?.trim() && isSafeHttpUrl(input.ctaUrl)) {
     parts.push(`${input.ctaLabel.trim()}: ${input.ctaUrl.trim()}`);
   }
-  parts.push('---\nPlaysole One Identity Platform • https://one.playsole.xyz');
+  parts.push('---\nThis message was sent by Playsole One');
   return parts.join('\n\n');
 }
 
@@ -282,15 +282,8 @@ export function renderBrandedEmailHtml(input: AdminEmailTemplateInput, recipient
           <!-- Footer -->
           <tr>
             <td style="padding:18px 32px 24px;background-color:#F8FAFC;border-top:1px solid #F1F5F9;">
-              <p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#64748B;">
-                This message was sent by <strong>Playsole One</strong> regarding your account${recipient.email ? ` (${escapeEmailHtml(recipient.email)})` : ''}.
-              </p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#94A3B8;">
-                <a href="${escapeEmailHtml(baseUrl)}/dashboard" style="color:#64748B;text-decoration:underline;">Account Dashboard</a>
-                &nbsp;&bull;&nbsp;
-                <a href="${escapeEmailHtml(baseUrl)}/security" style="color:#64748B;text-decoration:underline;">Security</a>
-                &nbsp;&bull;&nbsp;
-                <a href="${escapeEmailHtml(baseUrl)}/status" style="color:#64748B;text-decoration:underline;">System Status</a>
+              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748B;">
+                This message was sent by <strong>Playsole One</strong>
               </p>
             </td>
           </tr>

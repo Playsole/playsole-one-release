@@ -1134,8 +1134,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         + (headline ? '<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;color:#0F172A;letter-spacing:-0.025em;">' + esc(headline) + '</h1>' : '')
         + bodyHtml + ctaHtml + '</td></tr>'
         + '<tr><td style="padding:16px 28px 22px;background-color:#F8FAFC;border-top:1px solid #F1F5F9;">'
-        + '<p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#64748B;">This message was sent by <strong>Playsole One</strong> regarding your account' + adminEmail + '.</p>'
-        + '<p style="margin:0;font-size:12px;line-height:1.5;color:#94A3B8;"><a href="' + esc(previewBaseUrl) + '/dashboard" style="color:#64748B;text-decoration:underline;">Account Dashboard</a> &nbsp;&bull;&nbsp; <a href="' + esc(previewBaseUrl) + '/security" style="color:#64748B;text-decoration:underline;">Security</a> &nbsp;&bull;&nbsp; <a href="' + esc(previewBaseUrl) + '/status" style="color:#64748B;text-decoration:underline;">System Status</a></p>'
+        + '<p style="margin:0;font-size:12px;line-height:1.5;color:#64748B;">This message was sent by <strong>Playsole One</strong></p>'
         + '</td></tr></table></td></tr></table></bo' + 'dy></ht' + 'ml>';
     }
 
