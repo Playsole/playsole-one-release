@@ -92,83 +92,147 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     --brand: #0076FE;
     --brand-hover: #0060D0;
     --bg-canvas: #F8FAFC;
+    --surface-island: rgba(255, 255, 255, 0.85);
     --surface-card: #FFFFFF;
     --surface-subtle: #F1F5F9;
-    --border-color: #E2E8F0;
-    --text-primary: #0F172A;
+    --border-glass: rgba(226, 232, 240, 0.8);
+    --border-color: rgba(226, 232, 240, 0.85);
+    --text-primary: #090D16;
     --text-secondary: #475569;
     --text-muted: #94A3B8;
     --success: #10B981;
     --warning: #F59E0B;
     --danger: #EF4444;
+    --danger-surface: #FEF2F2;
+    --dock-height: 62px;
     --radius-xl: 20px;
     --radius-lg: 14px;
     --radius-md: 10px;
     --radius-pill: 9999px;
-    --shadow-island: 0 10px 30px -5px rgba(15, 23, 42, 0.08), 0 4px 12px -2px rgba(15, 23, 42, 0.04);
+    --shadow-island: 0 10px 30px -5px rgba(0, 0, 0, 0.06), 0 4px 12px -2px rgba(0, 0, 0, 0.03);
     --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, sans-serif;
     background: var(--bg-canvas);
     color: var(--text-primary);
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+    position: relative;
+  }
+  body::before {
+    content: "";
+    position: fixed;
+    top: -200px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 1100px;
+    height: 450px;
+    background: radial-gradient(circle, rgba(245, 158, 11, 0.05) 0%, rgba(0, 118, 254, 0.06) 45%, transparent 70%);
+    pointer-events: none;
+    z-index: 0;
   }
 
-  /* Floating Omni-Dock */
-  .dock-wrap {
-    position: fixed; top: 14px; left: 0; right: 0; z-index: 100;
-    display: flex; justify-content: center; padding: 0 16px; pointer-events: none;
+  /* Identical Admin Studio Floating Omni-Dock */
+  .island-dock-container {
+    position: sticky;
+    top: 18px;
+    z-index: 100;
+    width: 100%;
+    max-width: 1160px;
+    margin: 0 auto;
+    padding: 0 20px;
   }
-  .dock {
-    pointer-events: auto; width: 100%; max-width: 1320px; height: 58px;
-    background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(18px);
-    border: 1px solid var(--border-color); border-radius: var(--radius-pill);
-    box-shadow: var(--shadow-island); padding: 0 14px 0 18px;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  .island-dock {
+    background: var(--surface-island);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border: 1px solid var(--border-glass);
+    box-shadow: var(--shadow-island);
+    border-radius: var(--radius-pill);
+    height: var(--dock-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px 0 16px;
   }
-  .dock-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text-primary); font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; font-size: 14px; }
-  .dock-brand img { width: 24px; height: 24px; border-radius: 6px; }
-  .dock-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 6px; background: rgba(0,118,254,0.1); color: var(--brand); }
-  .dock-nav { display: flex; align-items: center; gap: 4px; background: var(--surface-subtle); padding: 4px; border-radius: var(--radius-pill); }
-  .dock-link {
-    text-decoration: none; color: var(--text-secondary); font-size: 12.5px; font-weight: 600;
-    padding: 6px 13px; border-radius: var(--radius-pill); transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px;
+  .dock-brand {
+    display: flex; align-items: center; gap: 10px; text-decoration: none; cursor: pointer;
   }
-  .dock-link:hover { color: var(--text-primary); }
-  .dock-link.active { background: var(--surface-card); color: var(--brand); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-  .dock-dd { position: relative; display: inline-flex; align-items: center; }
-  .dock-dd-caret { transition: transform 0.18s ease; opacity: 0.7; }
-  .dock-dd:hover .dock-dd-caret, .dock-dd:focus-within .dock-dd-caret { transform: rotate(180deg); opacity: 1; }
-  .dock-dd-menu {
+  .dock-brand-logo { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; }
+  .dock-brand-text {
+    font-weight: 700; font-size: 15px; letter-spacing: -0.02em; color: var(--text-primary);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dock-brand-badge {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    background: rgba(245, 158, 11, 0.12); color: #d97706; padding: 2px 7px; border-radius: var(--radius-pill);
+  }
+  .dock-nav-segment {
+    display: flex; align-items: center; background: rgba(241, 245, 249, 0.8);
+    border: 1px solid rgba(226, 232, 240, 0.6); padding: 4px; border-radius: var(--radius-pill); gap: 4px;
+  }
+  .dock-btn {
+    border: none; background: transparent; padding: 7px 15px; border-radius: var(--radius-pill);
+    font-size: 13px; font-weight: 600; color: var(--text-secondary); cursor: pointer;
+    display: flex; align-items: center; gap: 7px; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    white-space: nowrap; font-family: inherit; text-decoration: none;
+  }
+  .dock-btn:hover { color: var(--text-primary); }
+  .dock-btn.active { background: #ffffff; color: var(--brand); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06); }
+  .dock-badge-num {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+    background: rgba(0, 118, 254, 0.1); color: var(--brand);
+  }
+  .dock-dropdown { position: relative; display: inline-flex; align-items: center; }
+  .dock-dropdown-caret { transition: transform 0.18s ease; opacity: 0.7; }
+  .dock-dropdown:hover .dock-dropdown-caret, .dock-dropdown:focus-within .dock-dropdown-caret { transform: rotate(180deg); opacity: 1; }
+  .dock-dropdown-menu {
     position: absolute; top: 100%; left: 50%; transform: translateX(-50%) translateY(6px);
     padding-top: 10px; opacity: 0; visibility: hidden; pointer-events: none;
-    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease; z-index: 200; min-width: 196px;
+    transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s ease; z-index: 200; min-width: 210px;
   }
-  .dock-dd:hover .dock-dd-menu, .dock-dd:focus-within .dock-dd-menu {
+  .dock-dropdown:hover .dock-dropdown-menu, .dock-dropdown:focus-within .dock-dropdown-menu {
     opacity: 1; visibility: visible; pointer-events: auto; transform: translateX(-50%) translateY(0);
   }
-  .dock-dd-panel {
-    background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(18px);
-    border: 1px solid var(--border-color); border-radius: 14px; padding: 6px;
-    box-shadow: 0 14px 36px -6px rgba(15, 23, 42, 0.14); display: flex; flex-direction: column; gap: 2px;
+  .dock-dropdown-panel {
+    background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(226, 232, 240, 0.9); border-radius: 14px; padding: 6px;
+    box-shadow: 0 14px 36px -6px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06);
+    display: flex; flex-direction: column; gap: 2px;
   }
-  [data-theme="dark"] .dock-dd-panel { background: rgba(18, 18, 22, 0.96); border-color: rgba(255,255,255,0.12); }
-  .dock-dd-item {
-    display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px;
-    text-decoration: none; color: var(--text-secondary); font-size: 13px; font-weight: 600;
-    transition: background 0.14s ease, color 0.14s ease;
+  .dock-dropdown-item {
+    width: 100%; border: none; background: transparent; padding: 9px 12px; border-radius: 10px;
+    font-size: 13px; font-weight: 600; color: var(--text-secondary); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    text-decoration: none; font-family: inherit; transition: background 0.14s ease, color 0.14s ease; text-align: left;
   }
-  .dock-dd-item:hover { background: rgba(0,118,254,0.08); color: var(--text-primary); }
-  .dock-dd-item.active { background: rgba(0,118,254,0.12); color: var(--brand); }
-  .dock-right { display: flex; align-items: center; gap: 8px; }
-  .dock-back { text-decoration: none; font-size: 12px; font-weight: 600; color: var(--text-secondary); padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-color); }
-  .dock-back:hover { color: var(--text-primary); }
+  .dock-dropdown-item-left { display: inline-flex; align-items: center; gap: 8px; }
+  .dock-dropdown-item:hover { background: rgba(0, 118, 254, 0.08); color: var(--text-primary); }
+  .dock-dropdown-item.active { background: rgba(0, 118, 254, 0.12); color: var(--brand); }
+  .dock-user-capsule {
+    display: flex; align-items: center; gap: 10px; padding: 4px 6px 4px 12px;
+    border-radius: var(--radius-pill); background: rgba(255, 255, 255, 0.6); border: 1px solid rgba(226, 232, 240, 0.6);
+  }
+  .dock-back-btn {
+    font-size: 12px; font-weight: 600; color: var(--text-secondary); text-decoration: none;
+    padding: 4px 10px; border-radius: var(--radius-pill); transition: all 0.15s ease;
+  }
+  .dock-back-btn:hover { color: var(--brand); background: rgba(0, 118, 254, 0.08); }
+  .dock-signout-btn {
+    width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    color: var(--text-muted); text-decoration: none; background: transparent; transition: all 0.15s ease;
+  }
+  .dock-signout-btn:hover { color: var(--danger); background: var(--danger-surface); }
+  .admin-avatar-pill {
+    width: 32px; height: 32px; border-radius: 50%; background: #2563eb; color: #fff;
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; user-select: none;
+  }
 
   /* Main Stage */
-  .stage { max-width: 1320px; margin: 0 auto; padding: 92px 20px 48px; }
+  .stage { position: relative; z-index: 1; max-width: 1160px; margin: 0 auto; padding: 34px 20px 60px; }
   .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
   .page-title { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }
   .page-sub { font-size: 13.5px; color: var(--text-secondary); margin-top: 4px; }
@@ -303,12 +367,17 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
   .pill-err { background: rgba(239,68,68,0.12); color: #DC2626; }
   .hist-empty { font-size: 12.5px; color: var(--text-muted); padding: 10px 0; }
 
-  [data-theme="dark"] .dock { background: rgba(15, 15, 18, 0.9); }
+  [data-theme="dark"] .island-dock { background: rgba(15, 15, 18, 0.9); border-color: rgba(255,255,255,0.12); }
+  [data-theme="dark"] .dock-nav-segment { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
+  [data-theme="dark"] .dock-btn.active { background: rgba(255,255,255,0.12); color: #60A5FA; }
+  [data-theme="dark"] .dock-dropdown-panel { background: rgba(18, 18, 22, 0.96); border-color: rgba(255,255,255,0.12); box-shadow: 0 16px 40px -6px rgba(0,0,0,0.55); }
+  [data-theme="dark"] .dock-user-capsule { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.1); }
   [data-theme="dark"] .preview-stage { background: #18181B; }
 
   @media (max-width: 980px) {
     .studio-grid { grid-template-columns: 1fr; }
-    .dock-nav { display: none; }
+    .dock-nav-segment { display: none; }
+    .dock-back-btn { display: none; }
   }
   @media (max-width: 600px) {
     .row-2 { grid-template-columns: 1fr; }
@@ -316,44 +385,77 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 </style>
 </head>
 <body>
-  <div class="dock-wrap">
-    <header class="dock">
+  <div class="island-dock-container">
+    <div class="island-dock">
       <a href="/admin" class="dock-brand">
-        <img src="/logo.png" alt="Playsole One">
-        <span>Playsole One</span>
-        <span class="dock-badge">ADMIN STUDIO</span>
+        <img src="/logo.png" alt="Playsole One" class="dock-brand-logo">
+        <span class="dock-brand-text">Playsole One <span class="dock-brand-badge">ADMIN STUDIO</span></span>
       </a>
-      <nav class="dock-nav">
-        <a href="/admin?tab=users" class="dock-link">Users</a>
-        <div class="dock-dd">
-          <button type="button" class="dock-link" style="border:none;background:transparent;cursor:pointer;font-family:inherit;" aria-haspopup="true">
+
+      <div class="dock-nav-segment">
+        <a href="/admin?tab=users" class="dock-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          Users
+          <span class="dock-badge-num">${data.segmentCounts.all}</span>
+        </a>
+
+        <div class="dock-dropdown">
+          <button type="button" class="dock-btn" aria-haspopup="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
             Platform
-            <svg class="dock-dd-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="dock-dropdown-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="dock-dd-menu" role="menu">
-            <div class="dock-dd-panel">
-              <a href="/admin?tab=clients" class="dock-dd-item" role="menuitem">OAuth Clients</a>
-              <a href="/admin?tab=tenants" class="dock-dd-item" role="menuitem">Tenants</a>
+          <div class="dock-dropdown-menu" role="menu">
+            <div class="dock-dropdown-panel">
+              <a href="/admin?tab=clients" class="dock-dropdown-item" role="menuitem">
+                <span class="dock-dropdown-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                  OAuth Clients
+                </span>
+              </a>
+              <a href="/admin?tab=tenants" class="dock-dropdown-item" role="menuitem">
+                <span class="dock-dropdown-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+                  Tenants
+                </span>
+              </a>
             </div>
           </div>
         </div>
-        <div class="dock-dd">
-          <button type="button" class="dock-link active" style="border:none;cursor:pointer;font-family:inherit;" aria-haspopup="true">
+
+        <div class="dock-dropdown">
+          <button type="button" class="dock-btn active" aria-haspopup="true">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             Operations
-            <svg class="dock-dd-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+            <svg class="dock-dropdown-caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
           </button>
-          <div class="dock-dd-menu" role="menu">
-            <div class="dock-dd-panel">
-              <a href="/admin/messages" class="dock-dd-item active" role="menuitem">Messages</a>
-              <a href="/admin?tab=audit-logs" class="dock-dd-item" role="menuitem">Audit Logs</a>
+          <div class="dock-dropdown-menu" role="menu">
+            <div class="dock-dropdown-panel">
+              <a href="/admin/messages" class="dock-dropdown-item active" role="menuitem">
+                <span class="dock-dropdown-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+                  Messages
+                </span>
+              </a>
+              <a href="/admin?tab=audit-logs" class="dock-dropdown-item" role="menuitem">
+                <span class="dock-dropdown-item-left">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                  Audit Logs
+                </span>
+              </a>
             </div>
           </div>
         </div>
-      </nav>
-      <div class="dock-right">
-        <a href="/admin" class="dock-back">&larr; Admin Home</a>
       </div>
-    </header>
+
+      <div class="dock-user-capsule">
+        <a href="/dashboard" class="dock-back-btn">&larr; User Dashboard</a>
+        <div class="admin-avatar-pill" title="${escapeHtml(data.currentAdmin.email)}">${escapeHtml((data.currentAdmin.displayName || data.currentAdmin.email || 'A').trim().charAt(0).toUpperCase())}</div>
+        <a href="/logout" class="dock-signout-btn" title="Sign out">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </a>
+      </div>
+    </div>
   </div>
 
   <main class="stage">
