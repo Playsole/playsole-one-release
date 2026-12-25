@@ -594,7 +594,10 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       </div>
     ` : ''}
 
-    <div id="statusBanner" style="display:none;" class="alert-banner"></div>
+    <div id="statusBanner" style="display:none;" class="alert-banner">
+      <span id="statusBannerText"></span>
+      <button type="button" id="statusBannerClose" aria-label="Dismiss" style="border:none;background:transparent;color:inherit;font-size:18px;line-height:1;cursor:pointer;padding:0 4px;">&times;</button>
+    </div>
 
     <div class="studio-grid">
       <!-- Left: Audience & Composer -->
@@ -710,35 +713,34 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         </div>
       </div>
 
-      <!-- Right: Live Preview + History -->
-      <div style="display:flex;flex-direction:column;gap:20px;">
-        <div class="card preview-card">
-          <div class="card-title">
-            <span>Live Email Preview</span>
-            <div class="preview-controls">
-              <button type="button" class="vp-btn active" id="vpDesktop">Desktop</button>
-              <button type="button" class="vp-btn" id="vpMobile">Mobile</button>
-            </div>
-          </div>
-          <div class="inbox-meta-bar">
-            <div class="inbox-meta-from">From: ${escapeHtml(data.fromEmail)}</div>
-            <div class="inbox-meta-subject" id="inboxPreviewSubject">Welcome to the new Playsole One</div>
-            <div class="inbox-meta-preheader" id="inboxPreviewPreheader">Inbox preheader snippet appears here...</div>
-          </div>
-          <div class="preview-stage">
-            <iframe id="previewFrame" sandbox="" title="Live branded email preview"></iframe>
+      <!-- Right: Sticky Live Preview -->
+      <div class="card preview-card">
+        <div class="card-title">
+          <span>Live Email Preview</span>
+          <div class="preview-controls">
+            <button type="button" class="vp-btn active" id="vpDesktop">Desktop</button>
+            <button type="button" class="vp-btn" id="vpMobile">Mobile</button>
           </div>
         </div>
+        <div class="inbox-meta-bar">
+          <div class="inbox-meta-from">From: ${escapeHtml(data.fromEmail)}</div>
+          <div class="inbox-meta-subject" id="inboxPreviewSubject">Welcome to the new Playsole One</div>
+          <div class="inbox-meta-preheader" id="inboxPreviewPreheader">Inbox preheader snippet appears here...</div>
+        </div>
+        <div class="preview-stage">
+          <iframe id="previewFrame" sandbox="allow-same-origin allow-popups" title="Live branded email preview"></iframe>
+        </div>
+      </div>
+    </div>
 
-        <div class="card">
-          <div class="card-title">
-            <span>Recent Broadcasts</span>
-            <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Latest 20</span>
-          </div>
-          <div class="hist-list" id="historyList">
-            ${historyRows}
-          </div>
-        </div>
+    <!-- Full-Width Recent Broadcasts Below Composer & Preview -->
+    <div class="card" style="margin-top:20px;">
+      <div class="card-title">
+        <span>Recent Broadcasts</span>
+        <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Latest 20</span>
+      </div>
+      <div class="hist-list" id="historyList">
+        ${historyRows}
       </div>
     </div>
   </main>
@@ -850,9 +852,18 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       return m ? decodeURIComponent(m[1]) : '';
     }
 
+    var statusBannerText = document.getElementById('statusBannerText');
+    var statusBannerClose = document.getElementById('statusBannerClose');
+    if (statusBannerClose) {
+      statusBannerClose.addEventListener('click', function() {
+        if (statusBanner) statusBanner.style.display = 'none';
+      });
+    }
+
     function showBanner(type, text) {
       statusBanner.className = 'alert-banner ' + (type === 'ok' ? 'alert-ok' : type === 'warn' ? 'alert-warn' : 'alert-err');
-      statusBanner.textContent = text;
+      if (statusBannerText) statusBannerText.textContent = text;
+      else statusBanner.textContent = text;
       statusBanner.style.display = 'flex';
       statusBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -1291,9 +1302,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       } catch (err) {
         showBanner('err', (err && err.message) || 'Network error while sending.');
       } finally {
-        sendTestBtn.disabled = false;
-        sendRealBtn.disabled = false;
         activeBtn.textContent = origLabel;
+        updateAudienceSummary();
       }
     }
 
