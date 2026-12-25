@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import express, { Request, Response, Router } from 'express';
 import { getSupabase, getStateStore, audit, createLogger } from '@playsole-one/shared';
 import { adminDashboardPage, adminAccessDeniedPage, AdminUser, AdminClient, AdminTenant, AdminAuditLog } from '../adminView';
+import { adminMessagesPage, AdminMessageUser, AdminMessageHistoryItem } from '../adminMessagesView';
+import { renderBrandedEmailHtml, sendResendAdminEmails, isResendConfigured, isSafeHttpUrl, EmailAccent } from '../adminMailer';
 import { invalidateSessionCacheForUser, cacheSession } from '../middleware/session';
 import { loginUser, createSession, revokeSessionsByUser, getMfaStatus } from '../bffClient';
 import { sessionCookieName, sessionCookieOptions } from '../cookies';
@@ -673,6 +675,314 @@ router.get('/audit-logs/export', requireAdminAuth, async (req: Request, res: Res
   } catch (err: any) {
     logger.error({ err }, 'GET /admin/audit-logs/export failed');
     res.status(500).json({ error: 'failed_to_export', message: err.message });
+  }
+});
+
+// ── Admin Messages & Email Broadcasts (/admin/messages) ──────────────────────
+
+const AUDIENCE_LABELS: Record<string, string> = {
+  active: 'All Active Users',
+  all: 'All Users',
+  verified: 'Verified Users',
+  unverified: 'Unverified Users',
+  no_mfa: 'Users Without MFA',
+  mfa_enabled: 'MFA-Enabled Users',
+  suspended: 'Suspended Users',
+  selected: 'Selected Users',
+};
+
+function filterRecipientsBySegment(
+  users: AdminMessageUser[],
+  segment: string,
+  selectedUserIds?: string[],
+): AdminMessageUser[] {
+  const idSet = new Set(Array.isArray(selectedUserIds) ? selectedUserIds : []);
+  switch (segment) {
+    case 'all':
+      return users;
+    case 'active':
+      return users.filter((u) => u.status === 'active');
+    case 'verified':
+      return users.filter((u) => u.emailVerified);
+    case 'unverified':
+      return users.filter((u) => !u.emailVerified);
+    case 'no_mfa':
+      return users.filter((u) => !u.mfaEnabled && u.status === 'active');
+    case 'mfa_enabled':
+      return users.filter((u) => u.mfaEnabled);
+    case 'suspended':
+      return users.filter((u) => u.status === 'suspended');
+    case 'selected':
+      return users.filter((u) => idSet.has(u.id));
+    default:
+      return [];
+  }
+}
+
+router.get('/messages', requireAdminAuth, async (req: Request, res: Response) => {
+  try {
+    const supabase = getSupabase();
+    const [{ data: usersData }, { data: historyData }] = await Promise.all([
+      supabase
+        .from('users')
+        .select('id, primary_email, display_name, email_verified, mfa_enabled, status')
+        .order('created_at', { ascending: false })
+        .limit(1000),
+      supabase
+        .from('admin_messages')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(20),
+    ]);
+
+    const users: AdminMessageUser[] = (usersData || [])
+      .filter((u: any) => typeof u.primary_email === 'string' && u.primary_email.includes('@'))
+      .map((u: any) => ({
+        id: u.id,
+        email: u.primary_email,
+        displayName: u.display_name || u.primary_email.split('@')[0] || 'User',
+        emailVerified: Boolean(u.email_verified),
+        mfaEnabled: Boolean(u.mfa_enabled),
+        status: u.status || 'active',
+      }));
+
+    const segmentCounts = {
+      active: users.filter((u) => u.status === 'active').length,
+      all: users.length,
+      verified: users.filter((u) => u.emailVerified).length,
+      unverified: users.filter((u) => !u.emailVerified).length,
+      no_mfa: users.filter((u) => !u.mfaEnabled && u.status === 'active').length,
+      mfa_enabled: users.filter((u) => u.mfaEnabled).length,
+      suspended: users.filter((u) => u.status === 'suspended').length,
+    };
+
+    const history: AdminMessageHistoryItem[] = (historyData || []).map((h: any) => ({
+      id: h.id,
+      senderEmail: h.sender_email || '',
+      audienceSegment: h.audience_segment || 'active',
+      audienceLabel: h.audience_label || h.audience_segment || 'Users',
+      recipientCount: Number(h.recipient_count) || 0,
+      sentCount: Number(h.sent_count) || 0,
+      failedCount: Number(h.failed_count) || 0,
+      subject: h.subject || '',
+      status: h.status || 'sent',
+      createdAt: h.created_at || new Date().toISOString(),
+    }));
+
+    const currentAdminRow = users.find((u) => u.id === req.userId);
+    const currentAdmin = {
+      displayName: currentAdminRow?.displayName || 'Administrator',
+      email: currentAdminRow?.email || 'admin@playsole.xyz',
+    };
+
+    const initialPreviewHtml = renderBrandedEmailHtml(
+      {
+        subject: 'Welcome to the new Playsole One',
+        badge: 'ANNOUNCEMENT',
+        headline: 'Hello {{name}},',
+        body: "We're writing to share an important update on **Playsole One**.\n\n- Faster sign-in and improved passkey support\n- Stronger session protection across all connected apps\n\n> Need help? Reply to support@playsole.xyz anytime.",
+        ctaLabel: 'Open Playsole One',
+        ctaUrl: 'https://one.playsole.xyz/dashboard',
+        accent: 'blue',
+      },
+      { email: currentAdmin.email, name: currentAdmin.displayName },
+    );
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(
+      adminMessagesPage({
+        currentAdmin,
+        users,
+        segmentCounts,
+        history,
+        resendConfigured: isResendConfigured(),
+        fromEmail: process.env.RESEND_FROM_EMAIL?.trim() || 'Playsole One <no-reply@one.playsole.xyz>',
+        initialPreviewHtml,
+      }),
+    );
+  } catch (err: any) {
+    logger.error({ err }, 'GET /admin/messages failed');
+    res.redirect(302, '/admin?error=' + encodeURIComponent(err?.message || 'Failed to load messages studio.'));
+  }
+});
+
+router.post('/messages/preview', requireAdminAuth, express.json(), verifyCsrf, async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const accent: EmailAccent = ['blue', 'emerald', 'amber', 'rose', 'slate'].includes(body.accent) ? body.accent : 'blue';
+    const html = renderBrandedEmailHtml(
+      {
+        subject: String(body.subject || 'Preview'),
+        preheader: body.preheader ? String(body.preheader) : undefined,
+        badge: body.badge ? String(body.badge) : undefined,
+        headline: body.headline ? String(body.headline) : undefined,
+        body: String(body.body || ''),
+        ctaLabel: body.ctaLabel ? String(body.ctaLabel) : undefined,
+        ctaUrl: body.ctaUrl ? String(body.ctaUrl) : undefined,
+        accent,
+      },
+      { email: 'alex@playsole.xyz', name: 'Alex' },
+    );
+    res.json({ ok: true, html });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error_description: err?.message || 'Preview failed.' });
+  }
+});
+
+router.post('/messages/send', requireAdminAuth, express.json(), verifyCsrf, async (req: Request, res: Response) => {
+  try {
+    if (!isResendConfigured()) {
+      res.status(503).json({
+        ok: false,
+        error_description: 'RESEND_API_KEY is not configured. Add RESEND_API_KEY and RESEND_FROM_EMAIL to send emails.',
+      });
+      return;
+    }
+
+    const body = req.body || {};
+    const mode: 'test' | 'send' = body.mode === 'test' ? 'test' : 'send';
+    const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : '';
+    const messageBody = typeof body.body === 'string' ? body.body.trim().slice(0, 20000) : '';
+    const headline = typeof body.headline === 'string' ? body.headline.trim().slice(0, 200) : undefined;
+    const badge = typeof body.badge === 'string' ? body.badge.trim().slice(0, 48) : undefined;
+    const preheader = typeof body.preheader === 'string' ? body.preheader.trim().slice(0, 180) : undefined;
+    const ctaLabel = typeof body.ctaLabel === 'string' ? body.ctaLabel.trim().slice(0, 64) : undefined;
+    const ctaUrl = typeof body.ctaUrl === 'string' ? body.ctaUrl.trim().slice(0, 500) : undefined;
+    const accent: EmailAccent = ['blue', 'emerald', 'amber', 'rose', 'slate'].includes(body.accent) ? body.accent : 'blue';
+
+    if (!subject || !messageBody) {
+      res.status(400).json({ ok: false, error_description: 'Subject and message body are required.' });
+      return;
+    }
+    if (ctaUrl && !isSafeHttpUrl(ctaUrl)) {
+      res.status(400).json({ ok: false, error_description: 'CTA Button URL must be a valid https:// or http:// link.' });
+      return;
+    }
+
+    const supabase = getSupabase();
+    const { data: usersData, error: usersErr } = await supabase
+      .from('users')
+      .select('id, primary_email, display_name, email_verified, mfa_enabled, status')
+      .limit(1000);
+    if (usersErr) throw usersErr;
+
+    const allUsers: AdminMessageUser[] = (usersData || [])
+      .filter((u: any) => typeof u.primary_email === 'string' && u.primary_email.includes('@'))
+      .map((u: any) => ({
+        id: u.id,
+        email: u.primary_email,
+        displayName: u.display_name || u.primary_email.split('@')[0] || 'User',
+        emailVerified: Boolean(u.email_verified),
+        mfaEnabled: Boolean(u.mfa_enabled),
+        status: u.status || 'active',
+      }));
+
+    const adminUser = allUsers.find((u) => u.id === req.userId);
+    const senderEmail = adminUser?.email || 'admin@playsole.xyz';
+
+    const audience = mode === 'test' ? 'test' : String(body.audience || 'active');
+    const recipients =
+      mode === 'test'
+        ? adminUser
+          ? [{ email: adminUser.email, name: adminUser.displayName }]
+          : []
+        : filterRecipientsBySegment(allUsers, audience, body.userIds).map((u) => ({
+            email: u.email,
+            name: u.displayName,
+          }));
+
+    if (recipients.length === 0) {
+      res.status(400).json({ ok: false, error_description: 'No matching recipients found.' });
+      return;
+    }
+
+    const result = await sendResendAdminEmails(
+      {
+        subject: mode === 'test' ? `[TEST] ${subject}` : subject,
+        preheader,
+        badge,
+        headline,
+        body: messageBody,
+        ctaLabel,
+        ctaUrl,
+        accent,
+      },
+      recipients,
+    );
+
+    const status =
+      mode === 'test'
+        ? result.sentCount > 0 ? 'test' : 'failed'
+        : result.failedCount === 0
+          ? 'sent'
+          : result.sentCount > 0
+            ? 'partial'
+            : 'failed';
+
+    const audienceLabel =
+      mode === 'test'
+        ? `Test (${senderEmail})`
+        : audience === 'selected' && recipients.length === 1
+          ? `Single User (${recipients[0].email})`
+          : AUDIENCE_LABELS[audience] || audience;
+
+    // Best-effort persist to admin_messages table (non-fatal if migration 013 not yet applied)
+    try {
+      await supabase.from('admin_messages').insert({
+        id: crypto.randomUUID(),
+        sender_user_id: req.userId || null,
+        sender_email: senderEmail,
+        audience_segment: audience,
+        audience_label: audienceLabel,
+        recipient_count: recipients.length,
+        sent_count: result.sentCount,
+        failed_count: result.failedCount,
+        subject,
+        headline: headline || null,
+        body_markdown: messageBody,
+        accent,
+        status,
+      });
+    } catch { /* table optional until migration 013 is applied */ }
+
+    await audit({
+      eventType: mode === 'test' ? 'admin.message.test' : 'admin.message.sent',
+      userId: req.userId,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+      metadata: {
+        audience,
+        audienceLabel,
+        subject,
+        recipientCount: recipients.length,
+        sentCount: result.sentCount,
+        failedCount: result.failedCount,
+      },
+    });
+
+    if (result.sentCount === 0) {
+      res.status(502).json({
+        ok: false,
+        error_description: result.errors[0] || 'Resend rejected the email request.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      sentCount: result.sentCount,
+      failedCount: result.failedCount,
+      totalRecipients: recipients.length,
+      message:
+        mode === 'test'
+          ? `Test email sent to ${senderEmail}.`
+          : result.failedCount > 0
+            ? `Sent to ${result.sentCount} of ${recipients.length} users (${result.failedCount} failed).`
+            : `Message sent to ${result.sentCount} ${result.sentCount === 1 ? 'user' : 'users'}.`,
+    });
+  } catch (err: any) {
+    logger.error({ err }, 'POST /admin/messages/send failed');
+    res.status(500).json({ ok: false, error_description: err?.message || 'Failed to send message.' });
   }
 });
 

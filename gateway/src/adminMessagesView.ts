@@ -1,0 +1,767 @@
+import { injectTheme } from './theme';
+
+export interface AdminMessageUser {
+  id: string;
+  email: string;
+  displayName: string;
+  emailVerified: boolean;
+  mfaEnabled: boolean;
+  status: string;
+}
+
+export interface AdminMessageHistoryItem {
+  id: string;
+  senderEmail: string;
+  audienceSegment: string;
+  audienceLabel: string;
+  recipientCount: number;
+  sentCount: number;
+  failedCount: number;
+  subject: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface AdminMessagesPageData {
+  currentAdmin: {
+    displayName: string;
+    email: string;
+  };
+  users: AdminMessageUser[];
+  segmentCounts: {
+    active: number;
+    all: number;
+    verified: number;
+    unverified: number;
+    no_mfa: number;
+    mfa_enabled: number;
+    suspended: number;
+  };
+  history: AdminMessageHistoryItem[];
+  resendConfigured: boolean;
+  fromEmail: string;
+  initialPreviewHtml: string;
+}
+
+function escapeHtml(str: string): string {
+  return (str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function adminMessagesPage(data: AdminMessagesPageData): string {
+  const safeUsersJson = JSON.stringify(data.users).replace(/</g, '\\u003c');
+  const safeCountsJson = JSON.stringify(data.segmentCounts);
+
+  const historyRows = data.history.length > 0
+    ? data.history.map((h) => {
+        const badgeClass = h.status === 'sent' ? 'pill-ok' : h.status === 'test' ? 'pill-info' : h.status === 'partial' ? 'pill-warn' : 'pill-err';
+        return `
+          <div class="hist-row">
+            <div class="hist-main">
+              <div class="hist-subject">${escapeHtml(h.subject)}</div>
+              <div class="hist-meta">
+                <span>${escapeHtml(h.audienceLabel)}</span>
+                &middot;
+                <span>${h.sentCount}/${h.recipientCount} delivered</span>
+                &middot;
+                <time class="local-time" datetime="${escapeHtml(h.createdAt)}">${escapeHtml(new Date(h.createdAt).toLocaleString())}</time>
+              </div>
+            </div>
+            <span class="hist-pill ${badgeClass}">${escapeHtml(h.status)}</span>
+          </div>`;
+      }).join('')
+    : `<div class="hist-empty">No messages sent yet. Use the composer to send a test email or broadcast.</div>`;
+
+  return injectTheme(`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Messages & Broadcasts — Playsole One Admin Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="/logo.png">
+<style>
+  :root {
+    --brand: #0076FE;
+    --brand-hover: #0060D0;
+    --bg-canvas: #F8FAFC;
+    --surface-card: #FFFFFF;
+    --surface-subtle: #F1F5F9;
+    --border-color: #E2E8F0;
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #94A3B8;
+    --success: #10B981;
+    --warning: #F59E0B;
+    --danger: #EF4444;
+    --radius-xl: 20px;
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-pill: 9999px;
+    --shadow-island: 0 10px 30px -5px rgba(15, 23, 42, 0.08), 0 4px 12px -2px rgba(15, 23, 42, 0.04);
+    --shadow-card: 0 4px 20px -2px rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Floating Omni-Dock */
+  .dock-wrap {
+    position: fixed; top: 14px; left: 0; right: 0; z-index: 100;
+    display: flex; justify-content: center; padding: 0 16px; pointer-events: none;
+  }
+  .dock {
+    pointer-events: auto; width: 100%; max-width: 1320px; height: 58px;
+    background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(18px);
+    border: 1px solid var(--border-color); border-radius: var(--radius-pill);
+    box-shadow: var(--shadow-island); padding: 0 14px 0 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .dock-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text-primary); font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; font-size: 14px; }
+  .dock-brand img { width: 24px; height: 24px; border-radius: 6px; }
+  .dock-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; padding: 2px 7px; border-radius: 6px; background: rgba(0,118,254,0.1); color: var(--brand); }
+  .dock-nav { display: flex; align-items: center; gap: 4px; background: var(--surface-subtle); padding: 4px; border-radius: var(--radius-pill); }
+  .dock-link {
+    text-decoration: none; color: var(--text-secondary); font-size: 12.5px; font-weight: 600;
+    padding: 6px 13px; border-radius: var(--radius-pill); transition: all 0.15s ease; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .dock-link:hover { color: var(--text-primary); }
+  .dock-link.active { background: var(--surface-card); color: var(--brand); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .dock-right { display: flex; align-items: center; gap: 8px; }
+  .dock-back { text-decoration: none; font-size: 12px; font-weight: 600; color: var(--text-secondary); padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-color); }
+  .dock-back:hover { color: var(--text-primary); }
+
+  /* Main Stage */
+  .stage { max-width: 1320px; margin: 0 auto; padding: 92px 20px 48px; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
+  .page-title { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }
+  .page-sub { font-size: 13.5px; color: var(--text-secondary); margin-top: 4px; }
+  .sender-chip { font-size: 12px; color: var(--text-secondary); background: var(--surface-card); border: 1px solid var(--border-color); padding: 7px 12px; border-radius: var(--radius-pill); font-family: 'JetBrains Mono', monospace; }
+
+  .alert-banner {
+    padding: 12px 16px; border-radius: var(--radius-md); margin-bottom: 18px; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .alert-warn { background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; }
+  .alert-ok { background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; }
+  .alert-err { background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; }
+
+  .studio-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 20px; align-items: start; }
+  .card {
+    background: var(--surface-card); border: 1px solid var(--border-color); border-radius: var(--radius-xl);
+    padding: 20px; box-shadow: var(--shadow-card);
+  }
+  .card-title { font-family: 'Plus Jakarta Sans', sans-serif; font-size: 15px; font-weight: 700; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+  /* Audience Segments */
+  .segment-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .seg-btn {
+    border: 1px solid var(--border-color); background: var(--surface-card); color: var(--text-secondary);
+    padding: 7px 12px; border-radius: var(--radius-pill); font-size: 12.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; transition: all 0.15s ease;
+  }
+  .seg-btn:hover { border-color: var(--brand); color: var(--text-primary); }
+  .seg-btn.active { background: var(--brand); border-color: var(--brand); color: #FFFFFF; }
+  .seg-count { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: rgba(15,23,42,0.08); }
+  .seg-btn.active .seg-count { background: rgba(255,255,255,0.22); color: #FFFFFF; }
+
+  /* User Picker */
+  .picker-box { border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 12px; background: var(--bg-canvas); margin-bottom: 16px; display: none; }
+  .picker-box.open { display: block; }
+  .picker-search { width: 100%; padding: 8px 12px; border: 1px solid var(--border-color); border-radius: 8px; font-size: 13px; background: var(--surface-card); color: var(--text-primary); margin-bottom: 8px; }
+  .picker-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .picker-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px;
+    border-radius: 8px; cursor: pointer; font-size: 12.5px;
+  }
+  .picker-item:hover { background: rgba(0, 118, 254, 0.06); }
+  .picker-item label { display: flex; align-items: center; gap: 8px; cursor: pointer; flex: 1; min-width: 0; }
+  .picker-email { font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-name { color: var(--text-muted); font-size: 11.5px; }
+  .picker-tag { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px; }
+  .tag-v { background: rgba(16,185,129,0.12); color: #059669; }
+  .tag-u { background: rgba(245,158,11,0.12); color: #D97706; }
+
+  /* Presets & Accents */
+  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .preset-btn {
+    font-size: 11.5px; font-weight: 600; padding: 5px 10px; border-radius: 8px;
+    border: 1px solid var(--border-color); background: var(--surface-subtle); color: var(--text-secondary); cursor: pointer;
+  }
+  .preset-btn:hover { border-color: var(--brand); color: var(--brand); }
+
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 5px; }
+  .field input, .field textarea {
+    width: 100%; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md);
+    font-size: 13.5px; font-family: inherit; background: var(--surface-card); color: var(--text-primary);
+  }
+  .field input:focus, .field textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px rgba(0,118,254,0.12); }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  .accent-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .swatch {
+    width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer;
+    transition: transform 0.12s ease; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .swatch:hover { transform: scale(1.1); }
+  .swatch.active { box-shadow: 0 0 0 2px var(--surface-card), 0 0 0 4px var(--text-primary); }
+
+  /* Formatting Toolbar */
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--surface-subtle);
+    border: 1px solid var(--border-color); border-bottom: none; border-radius: var(--radius-md) var(--radius-md) 0 0;
+  }
+  .tb-btn {
+    border: 1px solid transparent; background: transparent; color: var(--text-secondary);
+    font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+    font-family: 'Inter', sans-serif;
+  }
+  .tb-btn:hover { background: var(--surface-card); color: var(--text-primary); border-color: var(--border-color); }
+  .tb-sep { width: 1px; background: var(--border-color); margin: 2px 4px; }
+  #msgBody { border-radius: 0 0 var(--radius-md) var(--radius-md); min-height: 190px; resize: vertical; line-height: 1.55; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; }
+
+  /* Action Bar */
+  .action-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  .recip-summary { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+  .btn-group { display: flex; align-items: center; gap: 8px; }
+  .btn {
+    height: 40px; padding: 0 18px; border-radius: var(--radius-pill); font-size: 13px; font-weight: 600;
+    cursor: pointer; border: 1px solid transparent; display: inline-flex; align-items: center; gap: 7px; transition: all 0.15s ease;
+  }
+  .btn-secondary { background: var(--surface-card); border-color: var(--border-color); color: var(--text-primary); }
+  .btn-secondary:hover { border-color: var(--brand); color: var(--brand); }
+  .btn-primary { background: var(--brand); color: #FFFFFF; }
+  .btn-primary:hover { background: var(--brand-hover); }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  /* Preview Pane */
+  .preview-controls { display: flex; align-items: center; gap: 6px; }
+  .vp-btn {
+    font-size: 11.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--border-color); background: var(--surface-subtle); color: var(--text-secondary); cursor: pointer;
+  }
+  .vp-btn.active { background: var(--brand); color: #FFFFFF; border-color: var(--brand); }
+  .preview-stage {
+    background: #E2E8F0; border-radius: var(--radius-lg); padding: 14px;
+    display: flex; justify-content: center; overflow: hidden;
+  }
+  #previewFrame {
+    width: 100%; height: 540px; border: none; border-radius: 10px; background: #F8FAFC;
+    transition: width 0.2s ease;
+  }
+  #previewFrame.mobile { width: 375px; }
+
+  /* History */
+  .hist-list { display: flex; flex-direction: column; gap: 8px; }
+  .hist-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: var(--bg-canvas);
+  }
+  .hist-subject { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+  .hist-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+  .hist-pill { font-size: 10.5px; font-weight: 700; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; }
+  .pill-ok { background: rgba(16,185,129,0.12); color: #059669; }
+  .pill-info { background: rgba(0,118,254,0.12); color: #0076FE; }
+  .pill-warn { background: rgba(245,158,11,0.12); color: #D97706; }
+  .pill-err { background: rgba(239,68,68,0.12); color: #DC2626; }
+  .hist-empty { font-size: 12.5px; color: var(--text-muted); padding: 10px 0; }
+
+  [data-theme="dark"] .dock { background: rgba(15, 15, 18, 0.9); }
+  [data-theme="dark"] .preview-stage { background: #18181B; }
+
+  @media (max-width: 980px) {
+    .studio-grid { grid-template-columns: 1fr; }
+    .dock-nav { display: none; }
+  }
+  @media (max-width: 600px) {
+    .row-2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="dock-wrap">
+    <header class="dock">
+      <a href="/admin" class="dock-brand">
+        <img src="/logo.png" alt="Playsole One">
+        <span>Playsole One</span>
+        <span class="dock-badge">ADMIN STUDIO</span>
+      </a>
+      <nav class="dock-nav">
+        <a href="/admin?tab=users" class="dock-link">Users</a>
+        <a href="/admin?tab=clients" class="dock-link">OAuth Clients</a>
+        <a href="/admin?tab=tenants" class="dock-link">Tenants</a>
+        <a href="/admin?tab=audit-logs" class="dock-link">Audit Logs</a>
+        <a href="/admin/messages" class="dock-link active">Messages</a>
+      </nav>
+      <div class="dock-right">
+        <a href="/admin" class="dock-back">&larr; Admin Home</a>
+      </div>
+    </header>
+  </div>
+
+  <main class="stage">
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">Messages &amp; Email Broadcasts</h1>
+        <p class="page-sub">Send formatted, branded Playsole One emails to an individual user or targeted audience segments via Resend.</p>
+      </div>
+      <div class="sender-chip">From: ${escapeHtml(data.fromEmail)}</div>
+    </div>
+
+    ${!data.resendConfigured ? `
+      <div class="alert-banner alert-warn">
+        <span><strong>RESEND_API_KEY is not set</strong> in this environment. You can compose and preview emails, but sending requires configuring <code>RESEND_API_KEY</code> and <code>RESEND_FROM_EMAIL</code>.</span>
+      </div>
+    ` : ''}
+
+    <div id="statusBanner" style="display:none;" class="alert-banner"></div>
+
+    <div class="studio-grid">
+      <!-- Left: Audience & Composer -->
+      <div class="card">
+        <div class="card-title">
+          <span>1. Choose Audience</span>
+          <span id="audienceSummaryBadge" style="font-size:12px;color:var(--brand);font-weight:600;">${data.segmentCounts.active} recipients</span>
+        </div>
+
+        <div class="segment-grid" id="segmentGrid">
+          <button type="button" class="seg-btn active" data-seg="active">All Active <span class="seg-count">${data.segmentCounts.active}</span></button>
+          <button type="button" class="seg-btn" data-seg="verified">Verified <span class="seg-count">${data.segmentCounts.verified}</span></button>
+          <button type="button" class="seg-btn" data-seg="unverified">Unverified <span class="seg-count">${data.segmentCounts.unverified}</span></button>
+          <button type="button" class="seg-btn" data-seg="no_mfa">No MFA <span class="seg-count">${data.segmentCounts.no_mfa}</span></button>
+          <button type="button" class="seg-btn" data-seg="mfa_enabled">MFA Enabled <span class="seg-count">${data.segmentCounts.mfa_enabled}</span></button>
+          <button type="button" class="seg-btn" data-seg="suspended">Suspended <span class="seg-count">${data.segmentCounts.suspended}</span></button>
+          <button type="button" class="seg-btn" data-seg="all">All Users <span class="seg-count">${data.segmentCounts.all}</span></button>
+          <button type="button" class="seg-btn" data-seg="selected">Pick User(s) <span class="seg-count" id="pickedCount">0</span></button>
+        </div>
+
+        <div class="picker-box" id="userPickerBox">
+          <input type="text" id="userSearchInput" class="picker-search" placeholder="Search users by email or name...">
+          <div class="picker-list" id="userPickerList"></div>
+        </div>
+
+        <div class="card-title" style="margin-top:8px;">
+          <span>2. Beautify &amp; Compose</span>
+          <div class="accent-row" id="accentRow" title="Email accent color">
+            <button type="button" class="swatch active" data-accent="blue" style="background:#0076FE;" aria-label="Brand Blue"></button>
+            <button type="button" class="swatch" data-accent="emerald" style="background:#10B981;" aria-label="Emerald"></button>
+            <button type="button" class="swatch" data-accent="amber" style="background:#D97706;" aria-label="Amber"></button>
+            <button type="button" class="swatch" data-accent="rose" style="background:#E11D48;" aria-label="Rose"></button>
+            <button type="button" class="swatch" data-accent="slate" style="background:#0F172A;" aria-label="Slate"></button>
+          </div>
+        </div>
+
+        <div class="preset-row">
+          <button type="button" class="preset-btn" data-preset="announcement">Announcement</button>
+          <button type="button" class="preset-btn" data-preset="security">Security Notice</button>
+          <button type="button" class="preset-btn" data-preset="maintenance">Maintenance</button>
+          <button type="button" class="preset-btn" data-preset="verify">Verify Email</button>
+        </div>
+
+        <div class="field">
+          <label for="msgSubject">Email Subject *</label>
+          <input type="text" id="msgSubject" placeholder="e.g. Important update to your Playsole One account" value="Welcome to the new Playsole One">
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="msgBadge">Header Badge (optional)</label>
+            <input type="text" id="msgBadge" placeholder="e.g. ANNOUNCEMENT" value="ANNOUNCEMENT">
+          </div>
+          <div class="field">
+            <label for="msgPreheader">Inbox Preheader (optional)</label>
+            <input type="text" id="msgPreheader" placeholder="Short snippet shown next to subject">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="msgHeadline">Email Headline (optional)</label>
+          <input type="text" id="msgHeadline" placeholder="Bold heading inside the email card" value="Hello {{name}},">
+        </div>
+
+        <div class="field">
+          <label for="msgBody">Message Body *</label>
+          <div class="toolbar">
+            <button type="button" class="tb-btn" data-fmt="h1">H1</button>
+            <button type="button" class="tb-btn" data-fmt="h2">H2</button>
+            <button type="button" class="tb-btn" data-fmt="bold"><strong>B</strong></button>
+            <button type="button" class="tb-btn" data-fmt="italic"><em>I</em></button>
+            <button type="button" class="tb-btn" data-fmt="code">&lt;/&gt;</button>
+            <button type="button" class="tb-btn" data-fmt="link">Link</button>
+            <button type="button" class="tb-btn" data-fmt="list">List</button>
+            <button type="button" class="tb-btn" data-fmt="callout">Callout</button>
+            <button type="button" class="tb-btn" data-fmt="hr">Divider</button>
+            <span class="tb-sep"></span>
+            <button type="button" class="tb-btn" data-insert="{{name}}">{{name}}</button>
+            <button type="button" class="tb-btn" data-insert="{{email}}">{{email}}</button>
+          </div>
+          <textarea id="msgBody">We're writing to share an important update on **Playsole One**.
+
+- Faster sign-in and improved passkey support
+- Stronger session protection across all connected apps
+
+> Need help? Reply to support@playsole.xyz anytime.</textarea>
+        </div>
+
+        <div class="row-2">
+          <div class="field">
+            <label for="msgCtaLabel">CTA Button Label (optional)</label>
+            <input type="text" id="msgCtaLabel" placeholder="e.g. Open Dashboard" value="Open Playsole One">
+          </div>
+          <div class="field">
+            <label for="msgCtaUrl">CTA Button URL (https://...)</label>
+            <input type="url" id="msgCtaUrl" placeholder="https://one.playsole.xyz/dashboard" value="https://one.playsole.xyz/dashboard">
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <span class="recip-summary" id="recipSummaryText">Ready to send to ${data.segmentCounts.active} active user(s)</span>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary" id="sendTestBtn">Send Test to Me</button>
+            <button type="button" class="btn btn-primary" id="sendRealBtn">Send Message</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Live Preview + History -->
+      <div style="display:flex;flex-direction:column;gap:20px;">
+        <div class="card">
+          <div class="card-title">
+            <span>Live Email Preview</span>
+            <div class="preview-controls">
+              <button type="button" class="vp-btn active" id="vpDesktop">Desktop</button>
+              <button type="button" class="vp-btn" id="vpMobile">Mobile</button>
+            </div>
+          </div>
+          <div class="preview-stage">
+            <iframe id="previewFrame" sandbox="" title="Live branded email preview"></iframe>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Recent Broadcasts</span>
+            <span style="font-size:11.5px;color:var(--text-muted);font-weight:500;">Latest 20</span>
+          </div>
+          <div class="hist-list" id="historyList">
+            ${historyRows}
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+  (function() {
+    var allUsers = ${safeUsersJson};
+    var segCounts = ${safeCountsJson};
+    var initialPreview = ${JSON.stringify(data.initialPreviewHtml).replace(/</g, '\\u003c')};
+
+    var activeSeg = 'active';
+    var activeAccent = 'blue';
+    var selectedIds = new Set();
+
+    var segGrid = document.getElementById('segmentGrid');
+    var pickerBox = document.getElementById('userPickerBox');
+    var pickerList = document.getElementById('userPickerList');
+    var searchInput = document.getElementById('userSearchInput');
+    var pickedCountEl = document.getElementById('pickedCount');
+    var badgeEl = document.getElementById('audienceSummaryBadge');
+    var summaryEl = document.getElementById('recipSummaryText');
+    var previewFrame = document.getElementById('previewFrame');
+    var statusBanner = document.getElementById('statusBanner');
+
+    var subjectEl = document.getElementById('msgSubject');
+    var msgBadgeEl = document.getElementById('msgBadge');
+    var preheaderEl = document.getElementById('msgPreheader');
+    var headlineEl = document.getElementById('msgHeadline');
+    var bodyEl = document.getElementById('msgBody');
+    var ctaLabelEl = document.getElementById('msgCtaLabel');
+    var ctaUrlEl = document.getElementById('msgCtaUrl');
+
+    if (previewFrame) previewFrame.srcdoc = initialPreview;
+
+    function getCsrfToken() {
+      var m = document.cookie.match(/(?:^|;\\s*)playsole_csrf=([^;]+)/);
+      return m ? decodeURIComponent(m[1]) : '';
+    }
+
+    function showBanner(type, text) {
+      statusBanner.className = 'alert-banner ' + (type === 'ok' ? 'alert-ok' : type === 'warn' ? 'alert-warn' : 'alert-err');
+      statusBanner.textContent = text;
+      statusBanner.style.display = 'flex';
+      statusBanner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function getRecipientCount() {
+      if (activeSeg === 'selected') return selectedIds.size;
+      return segCounts[activeSeg] || 0;
+    }
+
+    function updateAudienceSummary() {
+      var count = getRecipientCount();
+      if (pickedCountEl) pickedCountEl.textContent = String(selectedIds.size);
+      if (badgeEl) badgeEl.textContent = count + (count === 1 ? ' recipient' : ' recipients');
+      if (summaryEl) summaryEl.textContent = 'Ready to send to ' + count + (count === 1 ? ' user' : ' users');
+    }
+
+    function renderUserPicker(query) {
+      var q = (query || '').trim().toLowerCase();
+      var filtered = allUsers.filter(function(u) {
+        if (!q) return true;
+        return (u.email || '').toLowerCase().indexOf(q) !== -1 || (u.displayName || '').toLowerCase().indexOf(q) !== -1;
+      }).slice(0, 80);
+
+      pickerList.innerHTML = filtered.map(function(u) {
+        var checked = selectedIds.has(u.id) ? 'checked' : '';
+        var tag = u.emailVerified ? '<span class="picker-tag tag-v">Verified</span>' : '<span class="picker-tag tag-u">Unverified</span>';
+        return '<div class="picker-item"><label><input type="checkbox" data-uid="' + u.id + '" ' + checked + '><div><div class="picker-email">' + (u.email || '').replace(/</g, '&lt;') + '</div><div class="picker-name">' + (u.displayName || '').replace(/</g, '&lt;') + '</div></div></label>' + tag + '</div>';
+      }).join('') || '<div style="font-size:12px;color:var(--text-muted);padding:6px;">No matching users.</div>';
+
+      pickerList.querySelectorAll('input[type="checkbox"]').forEach(function(cb) {
+        cb.addEventListener('change', function() {
+          var uid = cb.getAttribute('data-uid');
+          if (cb.checked) selectedIds.add(uid);
+          else selectedIds.delete(uid);
+          updateAudienceSummary();
+        });
+      });
+    }
+
+    if (segGrid) {
+      segGrid.querySelectorAll('.seg-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          segGrid.querySelectorAll('.seg-btn').forEach(function(b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          activeSeg = btn.getAttribute('data-seg') || 'active';
+          if (activeSeg === 'selected') {
+            pickerBox.classList.add('open');
+            renderUserPicker(searchInput.value);
+          } else {
+            pickerBox.classList.remove('open');
+          }
+          updateAudienceSummary();
+        });
+      });
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', function() { renderUserPicker(searchInput.value); });
+    }
+
+    // Accent color swatches
+    document.querySelectorAll('#accentRow .swatch').forEach(function(sw) {
+      sw.addEventListener('click', function() {
+        document.querySelectorAll('#accentRow .swatch').forEach(function(s) { s.classList.remove('active'); });
+        sw.classList.add('active');
+        activeAccent = sw.getAttribute('data-accent') || 'blue';
+        schedulePreview();
+      });
+    });
+
+    // Presets
+    var PRESETS = {
+      announcement: {
+        accent: 'blue', badge: 'ANNOUNCEMENT', subject: 'New updates in Playsole One',
+        headline: 'Hello {{name}},',
+        body: 'We just shipped new improvements to **Playsole One**:\\n\\n- Faster sign-in and passwordless passkey support\\n- Improved session and device controls in Security\\n\\n> Thank you for being part of the Playsole ecosystem.',
+        ctaLabel: 'Open Dashboard', ctaUrl: 'https://one.playsole.xyz/dashboard'
+      },
+      security: {
+        accent: 'rose', badge: 'SECURITY NOTICE', subject: 'Action recommended: Secure your Playsole One account',
+        headline: 'Protect your account with 2FA or a Passkey',
+        body: 'Hi {{name}},\\n\\nTo keep your Playsole One account and connected apps safe, we strongly recommend enabling **Passkeys** or an **Authenticator App**.\\n\\n> You can review your active sessions and recognized devices anytime from the Security tab.',
+        ctaLabel: 'Review Security Settings', ctaUrl: 'https://one.playsole.xyz/security'
+      },
+      maintenance: {
+        accent: 'amber', badge: 'MAINTENANCE', subject: 'Scheduled Maintenance Notice — Playsole One',
+        headline: 'Planned Infrastructure Upgrade',
+        body: 'Hi {{name}},\\n\\nWe will perform a brief maintenance window to upgrade our infrastructure.\\n\\n- **Expected Impact:** Minimal (most sessions remain active)\\n- **Live Updates:** Track real-time status on our Status page',
+        ctaLabel: 'View System Status', ctaUrl: 'https://one.playsole.xyz/status'
+      },
+      verify: {
+        accent: 'emerald', badge: 'ACCOUNT ACTION', subject: 'Please verify your Playsole One email address',
+        headline: 'Verify your email, {{name}}',
+        body: 'Your account (**{{email}}**) has not been verified yet.\\n\\nVerifying your email unlocks full account recovery, security notifications, and uninterrupted access across Playsole apps.',
+        ctaLabel: 'Verify Account', ctaUrl: 'https://one.playsole.xyz/dashboard'
+      }
+    };
+
+    document.querySelectorAll('.preset-btn').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var p = PRESETS[btn.getAttribute('data-preset')];
+        if (!p) return;
+        activeAccent = p.accent;
+        document.querySelectorAll('#accentRow .swatch').forEach(function(s) {
+          s.classList.toggle('active', s.getAttribute('data-accent') === activeAccent);
+        });
+        msgBadgeEl.value = p.badge;
+        subjectEl.value = p.subject;
+        headlineEl.value = p.headline;
+        bodyEl.value = p.body;
+        ctaLabelEl.value = p.ctaLabel;
+        ctaUrlEl.value = p.ctaUrl;
+        schedulePreview();
+      });
+    });
+
+    // Formatting toolbar
+    function wrapSelection(prefix, suffix, placeholder) {
+      var start = bodyEl.selectionStart;
+      var end = bodyEl.selectionEnd;
+      var sel = bodyEl.value.slice(start, end) || placeholder;
+      bodyEl.setRangeText(prefix + sel + suffix, start, end, 'end');
+      bodyEl.focus();
+      schedulePreview();
+    }
+
+    document.querySelectorAll('.tb-btn[data-fmt]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var fmt = btn.getAttribute('data-fmt');
+        if (fmt === 'h1') wrapSelection('# ', '', 'Heading');
+        else if (fmt === 'h2') wrapSelection('## ', '', 'Subheading');
+        else if (fmt === 'bold') wrapSelection('**', '**', 'bold text');
+        else if (fmt === 'italic') wrapSelection('*', '*', 'italic text');
+        else if (fmt === 'code') wrapSelection('\`', '\`', 'code');
+        else if (fmt === 'link') wrapSelection('[', '](https://one.playsole.xyz)', 'Link text');
+        else if (fmt === 'list') wrapSelection('- ', '', 'List item');
+        else if (fmt === 'callout') wrapSelection('> ', '', 'Important note');
+        else if (fmt === 'hr') wrapSelection('\\n---\\n', '', '');
+      });
+    });
+
+    document.querySelectorAll('.tb-btn[data-insert]').forEach(function(btn) {
+      btn.addEventListener('click', function() {
+        var val = btn.getAttribute('data-insert') || '';
+        wrapSelection(val, '', '');
+      });
+    });
+
+    // Live Preview
+    var previewTimer = null;
+    function getPayload() {
+      return {
+        audience: activeSeg,
+        userIds: Array.from(selectedIds),
+        subject: subjectEl.value.trim(),
+        badge: msgBadgeEl.value.trim(),
+        preheader: preheaderEl.value.trim(),
+        headline: headlineEl.value.trim(),
+        body: bodyEl.value,
+        ctaLabel: ctaLabelEl.value.trim(),
+        ctaUrl: ctaUrlEl.value.trim(),
+        accent: activeAccent
+      };
+    }
+
+    async function refreshPreview() {
+      try {
+        var res = await fetch('/admin/messages/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfToken() },
+          body: JSON.stringify(getPayload())
+        });
+        var data = await res.json();
+        if (data && data.html && previewFrame) {
+          previewFrame.srcdoc = data.html;
+        }
+      } catch (_) {}
+    }
+
+    function schedulePreview() {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(refreshPreview, 260);
+    }
+
+    [subjectEl, msgBadgeEl, preheaderEl, headlineEl, bodyEl, ctaLabelEl, ctaUrlEl].forEach(function(el) {
+      if (el) el.addEventListener('input', schedulePreview);
+    });
+
+    document.getElementById('vpDesktop').addEventListener('click', function() {
+      previewFrame.classList.remove('mobile');
+      this.classList.add('active');
+      document.getElementById('vpMobile').classList.remove('active');
+    });
+    document.getElementById('vpMobile').addEventListener('click', function() {
+      previewFrame.classList.add('mobile');
+      this.classList.add('active');
+      document.getElementById('vpDesktop').classList.remove('active');
+    });
+
+    // Send Test & Send Real
+    var sendTestBtn = document.getElementById('sendTestBtn');
+    var sendRealBtn = document.getElementById('sendRealBtn');
+
+    async function dispatchSend(mode) {
+      var payload = getPayload();
+      payload.mode = mode;
+      if (!payload.subject || !payload.body.trim()) {
+        showBanner('err', 'Subject and message body are required.');
+        return;
+      }
+      if (mode === 'send') {
+        var count = getRecipientCount();
+        if (count === 0) {
+          showBanner('err', 'No recipients match the selected audience.');
+          return;
+        }
+        if (!window.confirm('Send "' + payload.subject + '" to ' + count + (count === 1 ? ' user' : ' users') + '?')) {
+          return;
+        }
+      }
+
+      sendTestBtn.disabled = true;
+      sendRealBtn.disabled = true;
+      var activeBtn = mode === 'test' ? sendTestBtn : sendRealBtn;
+      var origLabel = activeBtn.textContent;
+      activeBtn.textContent = mode === 'test' ? 'Sending Test...' : 'Sending...';
+
+      try {
+        var res = await fetch('/admin/messages/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': getCsrfToken() },
+          body: JSON.stringify(payload)
+        });
+        var result = await res.json();
+        if (!res.ok || !result.ok) {
+          showBanner('err', result.error_description || result.message || 'Failed to send email.');
+          return;
+        }
+        showBanner('ok', result.message || 'Email sent successfully.');
+        if (mode === 'send') {
+          setTimeout(function() { window.location.reload(); }, 1500);
+        }
+      } catch (err) {
+        showBanner('err', (err && err.message) || 'Network error while sending.');
+      } finally {
+        sendTestBtn.disabled = false;
+        sendRealBtn.disabled = false;
+        activeBtn.textContent = origLabel;
+      }
+    }
+
+    sendTestBtn.addEventListener('click', function() { dispatchSend('test'); });
+    sendRealBtn.addEventListener('click', function() { dispatchSend('send'); });
+
+    document.querySelectorAll('time.local-time[datetime]').forEach(function(el) {
+      var d = new Date(el.getAttribute('datetime'));
+      if (!isNaN(d.getTime())) el.textContent = d.toLocaleString();
+    });
+  })();
+  </script>
+</body>
+</html>`);
+}
