@@ -40,6 +40,7 @@ export interface AdminMessagesPageData {
   history: AdminMessageHistoryItem[];
   resendConfigured: boolean;
   fromEmail: string;
+  defaultSenderName?: string;
   replyToEmail?: string;
   initialPreviewHtml: string;
 }
@@ -654,8 +655,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
             <input type="text" id="msgBadge" placeholder="e.g. ANNOUNCEMENT" value="ANNOUNCEMENT">
           </div>
           <div class="field">
-            <label for="msgPreheader">Inbox Preheader (optional)</label>
-            <input type="text" id="msgPreheader" placeholder="Short snippet shown next to subject">
+            <label for="msgSenderName">Sender Name (shown in inbox)</label>
+            <input type="text" id="msgSenderName" placeholder="e.g. Ada from Playsole, Playsole Security" value="${escapeHtml(data.defaultSenderName || 'Playsole One')}" maxlength="80">
           </div>
         </div>
 
@@ -723,9 +724,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
           </div>
         </div>
         <div class="inbox-meta-bar">
-          <div class="inbox-meta-from">From: ${escapeHtml(data.fromEmail)}</div>
+          <div class="inbox-meta-from" id="inboxPreviewFrom">From: ${escapeHtml(data.defaultSenderName || 'Playsole One')} &lt;${escapeHtml(data.fromEmail)}&gt;</div>
           <div class="inbox-meta-subject" id="inboxPreviewSubject">Welcome to the new Playsole One</div>
-          <div class="inbox-meta-preheader" id="inboxPreviewPreheader">Inbox preheader snippet appears here...</div>
         </div>
         <div class="preview-stage">
           <iframe id="previewFrame" sandbox="allow-same-origin allow-popups" title="Live branded email preview"></iframe>
@@ -750,6 +750,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     var allUsers = ${safeUsersJson};
     var segCounts = ${safeCountsJson};
     var resendConfigured = ${data.resendConfigured ? 'true' : 'false'};
+    var fromAddress = ${JSON.stringify(data.fromEmail).replace(/</g, '\\u003c')};
+    var defaultSenderName = ${JSON.stringify(data.defaultSenderName || 'Playsole One').replace(/</g, '\\u003c')};
     var currentAdminInfo = ${JSON.stringify(data.currentAdmin).replace(/</g, '\\u003c')};
     var previewBaseUrl = window.location.origin;
     var initialPreview = ${JSON.stringify(data.initialPreviewHtml).replace(/</g, '\\u003c')};
@@ -770,7 +772,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
 
     var subjectEl = document.getElementById('msgSubject');
     var msgBadgeEl = document.getElementById('msgBadge');
-    var preheaderEl = document.getElementById('msgPreheader');
+    var senderNameEl = document.getElementById('msgSenderName');
     var headlineEl = document.getElementById('msgHeadline');
     var bodyEl = document.getElementById('msgBody');
     var ctaLabelEl = document.getElementById('msgCtaLabel');
@@ -783,8 +785,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     var confirmCancelBtn = document.getElementById('confirmCancelBtn');
     var confirmProceedBtn = document.getElementById('confirmProceedBtn');
 
+    var inboxFromEl = document.getElementById('inboxPreviewFrom');
     var inboxSubjEl = document.getElementById('inboxPreviewSubject');
-    var inboxPreEl = document.getElementById('inboxPreviewPreheader');
     var clearDraftBtn = document.getElementById('clearDraftBtn');
 
     // Mobile drawer controls + body scroll lock + Escape key
@@ -1142,8 +1144,8 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
         audience: activeSeg,
         userIds: Array.from(selectedIds),
         subject: subjectEl.value.trim(),
+        senderName: senderNameEl ? senderNameEl.value.trim() : defaultSenderName,
         badge: msgBadgeEl.value.trim(),
-        preheader: preheaderEl.value.trim(),
         headline: headlineEl.value.trim(),
         body: bodyEl.value,
         ctaLabel: ctaLabelEl.value.trim(),
@@ -1157,7 +1159,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       clearDraftBtn.addEventListener('click', function() {
         subjectEl.value = '';
         msgBadgeEl.value = '';
-        preheaderEl.value = '';
+        if (senderNameEl) senderNameEl.value = defaultSenderName;
         headlineEl.value = '';
         bodyEl.value = '';
         ctaLabelEl.value = '';
@@ -1179,12 +1181,11 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
     var previewTimer = null;
     function applyPreviewNow() {
       var payload = getPayload();
-      if (inboxSubjEl) inboxSubjEl.textContent = personalizePreview(payload.subject || '(No subject)');
-      if (inboxPreEl) {
-        var preText = payload.preheader ? personalizePreview(payload.preheader) : '';
-        inboxPreEl.textContent = preText || 'No preheader set (email clients will preview the opening line)';
-        inboxPreEl.style.opacity = preText ? '1' : '0.65';
+      if (inboxFromEl) {
+        var dispName = payload.senderName || defaultSenderName || 'Playsole One';
+        inboxFromEl.textContent = 'From: ' + dispName + ' <' + fromAddress + '>';
       }
+      if (inboxSubjEl) inboxSubjEl.textContent = personalizePreview(payload.subject || '(No subject)');
       if (!previewFrame) return;
       var savedScroll = 0;
       try { savedScroll = previewFrame.contentWindow ? (previewFrame.contentWindow.scrollY || 0) : 0; } catch (_) {}
@@ -1202,7 +1203,7 @@ export function adminMessagesPage(data: AdminMessagesPageData): string {
       previewTimer = setTimeout(applyPreviewNow, 50);
     }
 
-    [subjectEl, msgBadgeEl, preheaderEl, headlineEl, bodyEl, ctaLabelEl, ctaUrlEl].forEach(function(el) {
+    [subjectEl, msgBadgeEl, senderNameEl, headlineEl, bodyEl, ctaLabelEl, ctaUrlEl].forEach(function(el) {
       if (el) {
         el.addEventListener('input', applyPreviewNow);
         el.addEventListener('change', applyPreviewNow);

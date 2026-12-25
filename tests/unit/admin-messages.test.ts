@@ -4,6 +4,7 @@ import {
   renderPlainTextEmail,
   renderFormattedBodyHtml,
   isSafeHttpUrl,
+  formatResendFromHeader,
 } from '../../gateway/src/adminMailer';
 import { adminMessagesPage } from '../../gateway/src/adminMessagesView';
 
@@ -44,6 +45,9 @@ describe('Admin Messages & Resend Email Beautifier', () => {
     expect(bodyHtml).not.toContain('javascript:');
     expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeHttpUrl('https://one.playsole.xyz')).toBe(true);
+    expect(formatResendFromHeader('noreply@one.playsole.xyz', 'Ada from Playsole')).toBe('Ada from Playsole <noreply@one.playsole.xyz>');
+    expect(formatResendFromHeader('Playsole One <noreply@one.playsole.xyz>', 'Bad <Inject>\r\nName')).toBe('Bad InjectName <noreply@one.playsole.xyz>');
+    expect(formatResendFromHeader('noreply@one.playsole.xyz')).toBe('Playsole One <noreply@one.playsole.xyz>');
   });
 
   it('generates clean plain-text email fallback', () => {
@@ -75,7 +79,8 @@ describe('Admin Messages & Resend Email Beautifier', () => {
       segmentCounts: { active: 2, all: 2, verified: 1, unverified: 1, no_mfa: 1, mfa_enabled: 1, suspended: 0 },
       history: [],
       resendConfigured: true,
-      fromEmail: 'Playsole One <no-reply@one.playsole.xyz>',
+      fromEmail: 'noreply@one.playsole.xyz',
+      defaultSenderName: 'Playsole One',
       initialPreviewHtml: '<html><body>Preview</body></html>',
     });
 
@@ -124,13 +129,13 @@ describe('Admin Messages & Resend Email Beautifier', () => {
 
     new Function('document', 'window', scripts[1][1])(doc, win);
     els.msgSubject.value = 'Live Test Subject';
-    els.msgPreheader.value = 'Preview snippet for {{name}}';
+    els.msgSenderName.value = 'Ada from Playsole';
     els.msgHeadline.value = 'Hi {{name}}';
     els.msgBody.value = 'Hello **World** and *italic* with [Link](https://one.playsole.xyz)';
     els.msgBody.on_input();
 
+    expect(els.inboxPreviewFrom.textContent).toBe('From: Ada from Playsole <noreply@one.playsole.xyz>');
     expect(els.inboxPreviewSubject.textContent).toBe('Live Test Subject');
-    expect(els.inboxPreviewPreheader.textContent).toBe('Preview snippet for Admin');
     expect(els.sendRealBtn.textContent).toBe('Send to 2 Users');
     expect(els.previewFrame.srcdoc).toContain('Hi Admin');
     expect(els.previewFrame.srcdoc).toContain('<strong');

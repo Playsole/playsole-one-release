@@ -3,7 +3,7 @@ import express, { Request, Response, Router } from 'express';
 import { getSupabase, getStateStore, audit, createLogger } from '@playsole-one/shared';
 import { adminDashboardPage, adminAccessDeniedPage, AdminUser, AdminClient, AdminTenant, AdminAuditLog } from '../adminView';
 import { adminMessagesPage, AdminMessageUser, AdminMessageHistoryItem } from '../adminMessagesView';
-import { renderBrandedEmailHtml, sendResendAdminEmails, isResendConfigured, isSafeHttpUrl, EmailAccent } from '../adminMailer';
+import { renderBrandedEmailHtml, sendResendAdminEmails, isResendConfigured, isSafeHttpUrl, extractFromAddress, EmailAccent } from '../adminMailer';
 import { invalidateSessionCacheForUser, cacheSession } from '../middleware/session';
 import { loginUser, createSession, revokeSessionsByUser, getMfaStatus } from '../bffClient';
 import { sessionCookieName, sessionCookieOptions } from '../cookies';
@@ -818,6 +818,8 @@ router.get('/messages', requireAdminAuth, async (req: Request, res: Response) =>
       { email: currentAdmin.email, name: currentAdmin.displayName },
     );
 
+    const fromParsed = extractFromAddress(process.env.RESEND_FROM_EMAIL);
+
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(
       adminMessagesPage({
@@ -826,7 +828,8 @@ router.get('/messages', requireAdminAuth, async (req: Request, res: Response) =>
         segmentCounts,
         history,
         resendConfigured: isResendConfigured(),
-        fromEmail: process.env.RESEND_FROM_EMAIL?.trim() || 'Playsole One <no-reply@one.playsole.xyz>',
+        fromEmail: fromParsed.address,
+        defaultSenderName: fromParsed.defaultName,
         replyToEmail: process.env.RESEND_REPLY_TO?.trim() || 'support@playsole.xyz',
         initialPreviewHtml,
       }),
@@ -874,6 +877,7 @@ router.post('/messages/send', requireAdminAuth, apiRateLimit, express.json(), ve
     const body = req.body || {};
     const mode: 'test' | 'send' = body.mode === 'test' ? 'test' : 'send';
     const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 200) : '';
+    const senderName = typeof body.senderName === 'string' ? body.senderName.trim().slice(0, 80) : undefined;
     const messageBody = typeof body.body === 'string' ? body.body.trim().slice(0, 20000) : '';
     const headline = typeof body.headline === 'string' ? body.headline.trim().slice(0, 200) : undefined;
     const badge = typeof body.badge === 'string' ? body.badge.trim().slice(0, 48) : undefined;
@@ -924,6 +928,7 @@ router.post('/messages/send', requireAdminAuth, apiRateLimit, express.json(), ve
     const result = await sendResendAdminEmails(
       {
         subject: mode === 'test' ? `[TEST] ${subject}` : subject,
+        senderName,
         preheader,
         badge,
         headline,

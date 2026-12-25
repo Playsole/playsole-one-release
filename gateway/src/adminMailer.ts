@@ -8,6 +8,7 @@ export type EmailAccent = 'blue' | 'emerald' | 'amber' | 'rose' | 'slate';
 
 export interface AdminEmailTemplateInput {
   subject: string;
+  senderName?: string;
   preheader?: string;
   badge?: string;
   headline?: string;
@@ -305,6 +306,33 @@ export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_API_KEY.trim());
 }
 
+export function extractFromAddress(rawFromEnv?: string): { defaultName: string; address: string } {
+  const raw = (rawFromEnv || '').trim();
+  const angleMatch = raw.match(/^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$/);
+  if (angleMatch) {
+    const parsedName = angleMatch[1].replace(/["<>]/g, '').trim();
+    return {
+      defaultName: parsedName || 'Playsole One',
+      address: angleMatch[2].trim(),
+    };
+  }
+  if (raw.includes('@')) {
+    return { defaultName: 'Playsole One', address: raw };
+  }
+  return { defaultName: 'Playsole One', address: 'no-reply@one.playsole.xyz' };
+}
+
+export function formatResendFromHeader(rawFromEnv?: string, senderName?: string): string {
+  const { defaultName, address } = extractFromAddress(rawFromEnv);
+  const cleanName = (senderName || '')
+    .replace(/[<>"\r\n]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  const finalName = cleanName || defaultName || 'Playsole One';
+  return `${finalName} <${address}>`;
+}
+
 /**
  * Send personalized branded emails to 1..N recipients using Resend's HTTP API
  * (/emails for single recipient, /emails/batch in chunks of 100 for broadcasts).
@@ -317,7 +345,7 @@ export async function sendResendAdminEmails(
   if (!apiKey) {
     throw new Error('RESEND_API_KEY is not configured in environment variables.');
   }
-  const from = process.env.RESEND_FROM_EMAIL?.trim() || 'Playsole One <no-reply@one.playsole.xyz>';
+  const from = formatResendFromHeader(process.env.RESEND_FROM_EMAIL, input.senderName);
   const replyTo = (input.replyTo || process.env.RESEND_REPLY_TO || 'support@playsole.xyz').trim();
   const replyToField = replyTo && replyTo.includes('@') ? { reply_to: replyTo } : {};
 
